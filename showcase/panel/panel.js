@@ -6,10 +6,13 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const TAURI = window.__TAURI__?.core?.invoke;
+  const embedded = window.parent !== window && new URLSearchParams(location.search).get('embedded') === '1'
+    ? window.parent.Jarvis?.workspace : null;
+  if (embedded) document.documentElement.classList.add('embedded');
+  const TAURI = embedded && window.parent.__TAURI__ ? embedded.panelInvoke : window.__TAURI__?.core?.invoke;
   const invoke = TAURI ?? preview();
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
-  const hide = () => invoke('panel_hide').catch(() => {});
+  const hide = () => embedded ? embedded.closeSettings() : invoke('panel_hide').catch(() => {});
   // An action from the menu's list. away: it happens on the desktop, so the panel steps aside first.
   const act = (id, away = false) => { if (away) hide(); send({ type: 'menu', id }); };
 
@@ -722,11 +725,55 @@
         toggle('Its models can see images', 'Most servers don\'t say, so tell me.', a.images, () => { a.images = !a.images; render(`img:${ADD}`); }, `img:${ADD}`)) : null);
   }
   function appearancePage() {
-    const tabs = [['look', 'Look'], ['size', 'Size']], t = pageTab('appearance', tabs);
+    const tabs = [['look', 'Look'], ['size', 'Size'], ['font', 'Font'], ['3d', '3D']], t = pageTab('appearance', tabs);
     const head = el('div', { className: 'mhead' }, tabRow('Appearance', 'look-panel', tabs, t, (id) => { ui.tabs.appearance = id; }));
     return [head, tabPanel('look-panel', t, t === 'look'
       ? group(null, 'Each look has its own name and voice.', null, lookTiles())
+      : t === 'font' ? fontSettings()
+      : t === '3d' ? modelSettings()
       : group(null, 'How big I am on your screen.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)))];
+  }
+  let modelPreview;
+  function modelSettings() {
+    const { choices, pick } = JarvisModelQuality, quality = pick(state.modelQuality);
+    if (modelPreview?.quality !== quality.id) {
+      const engine = JarvisEngine3D, renderer = window.Jarvis.ink3d;
+      const w = 320, h = 228, scale = Math.min(2, devicePixelRatio || 1);
+      const cv = el('canvas', { width: Math.round(w * scale), height: Math.round(h * scale), role: 'img', 'aria-label': `Engine cutaway in ${quality.name} mode` });
+      const b = cv.getContext('2d'), model = b && renderer.create(engine.parts, w, h, engine);
+      try {
+        const f = model?.frame(engine.STROKE_SECONDS * 2.45, scale, quality.id);
+        if (f) {
+          b.setTransform(scale, 0, 0, scale, 0, 0);
+          renderer.paintFrame(b, f, 0, 0, w, h);
+        }
+        modelPreview = { quality: quality.id, content: f ? cv : el('p', { textContent: '3D preview unavailable on this device.' }) };
+      } finally { model?.dispose(); }
+    }
+    return group(null, null, null,
+      el('div', { className: 'setting' }, el('span', { id: 'lbl-model-quality', textContent: '3D rendering' }),
+        el('span', { className: 'px field select' }, el('select', {
+          'aria-labelledby': 'lbl-model-quality', 'data-k': 'model-quality',
+          on: { change: (e) => act(`model-quality:${e.target.value}`) },
+        }, choices.map((f) => el('option', { value: f.id, textContent: f.name, selected: f.id === quality.id }))))),
+      el('p', { className: 'sub', textContent: quality.description }),
+      el('figure', { className: 'model-preview' }, modelPreview.content,
+        el('figcaption', { textContent: 'Four-stroke engine · power stroke' })));
+  }
+  function fontSettings() {
+    const choices = state.fonts ?? JarvisFonts.choices, font = JarvisFonts.pick(state.font);
+    const sample = el('div', { className: 'font-preview' },
+      el('p', { className: 'font-preview-title', textContent: 'A clearer picture' }),
+      el('p', { textContent: 'Jarvis explains ideas, connects the dots, and draws what matters.' }),
+      el('p', { className: 'font-preview-detail', textContent: 'Mind map: Topic → Branch → Detail · 0123456789' }));
+    sample.style.fontFamily = JarvisFonts.stack(font.id);
+    return group(null, 'The font for my replies, cards and drawings.', null,
+      el('div', { className: 'setting' }, el('span', { id: 'lbl-output-font', textContent: 'Output font' }),
+        el('span', { className: 'px field select' }, el('select', {
+          'aria-labelledby': 'lbl-output-font', 'data-k': 'output-font',
+          on: { change: (e) => act(`font:${e.target.value}`) },
+        }, choices.map((f) => el('option', { value: f.id, textContent: f.name, selected: f.id === font.id }))))),
+      sample, el('p', { className: 'why', textContent: 'Replies update immediately. New drawings use this font; existing drawings keep their layout.' }));
   }
   // The looks as live tiles: each one's character, playing, at the size picked below. Kept between renders (a state update mustn't restart
   // them); hovering or focusing one makes it wave; picking it makes it cheer.
@@ -861,6 +908,20 @@
   // Wayland: the commands to bind to keys in the desktop's settings (no app may hold its own shortcuts there).
   // A command shows only after copying it failed, so it can be copied by hand.
   const BIND_ROWS = [['talk', 'Talk to me'], ['summon', 'Show or hide me'], ['ask', 'Ask me'], ['list', 'Your list'], ['panel', 'This panel']];
+  function gesturePhraseSetting() {
+    const label = 'Gesture activation phrase';
+    const input = el('input', { type: 'text', value: ui.gesturePhrase ?? state.gesturePhrase ?? 'Gesture control',
+      maxLength: 64, required: true, spellcheck: false, 'aria-label': label, 'data-k': 'gesture-phrase',
+      on: { input: () => { ui.gesturePhrase = input.value; } } });
+    const save = btn('Save', null, { k: 'save-gesture-phrase', aria: 'Save gesture activation phrase' });
+    save.type = 'submit';
+    return group(label, 'Say this phrase while Jarvis is listening in Classic mode. Say “Stop gesture control” to turn it off.', null,
+      el('form', { className: 'keyform', on: { submit: (event) => {
+        event.preventDefault();
+        ui.gesturePhrase = null;
+        send({ type: 'panel_gesture_phrase', phrase: input.value });
+      } } }, el('span', { className: 'px field' }, input), save));
+  }
   // Talking to me, and when the mic opens without a key.
   function listeningPage() {
     const v = state.voice;
@@ -869,14 +930,14 @@
     const tabs = [['talking', 'Talking'], ['handsfree', 'Hands-free']], t = pageTab('listening', tabs);
     const head = el('div', { className: 'mhead' }, tabRow('Listening', 'listen-panel', tabs, t, (id) => { ui.tabs.listening = id; }));
     return [head, tabPanel('listen-panel', t, t === 'talking'
-      ? group(null, 'Speak instead of typing.', null,
+      ? [group(null, 'Speak instead of typing.', null,
         toggle('Voice control', v.download
           ? (v.download.status === 'downloading' ? `Downloading the voice model… ${v.download.pct}%` : v.download.status === 'error' ? 'The download failed' : `Needs a ${v.download.size} download`)
           : v.keys ? `Hold ${v.keys} to talk` : 'Press your talk shortcut to talk', v.on, () => act('voice'), 'voice'),
         v.download && v.download.status !== 'downloading' ? el('div', { className: 'links' }, link(v.download.status === 'error' ? 'Retry the download' : `Download (${v.download.size})`, () => act('voicedl'), { k: 'voicedl' })) : null,
         micPicker(v),
         v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
-        v.mac && v.on ? speakPicker(v) : null)
+        v.mac && v.on ? speakPicker(v) : null), gesturePhraseSetting()]
       : group(null, 'When the mic opens without a key.', null,
         toggle('Auto-listen', needs(v.listenEvery ? 'Mic opens after every spoken reply.' : 'Mic opens when I ask you something.'), v.autoListen, () => act('autolisten'), 'autolisten'),
         v.autoListen && v.listenChoices ? el('div', { className: 'reveal', 'data-anim': 'listen-more' },
@@ -1318,7 +1379,7 @@
       note(m.ok ? 'Copied. Paste it into a new custom shortcut.' : "Couldn't copy it. Select the command and copy it instead.", !m.ok);
     }
   };
-  send({ type: 'panel_open' });
+  if (!embedded) send({ type: 'panel_open' });
   // The first show: the window was made hidden, so the switch-on is played here (main.rs's call may land
   // before this script has run).
   window.__panelOpen();
@@ -1370,6 +1431,8 @@
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
       name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
+      font: 'martian', fonts: JarvisFonts.choices,
+      modelQuality: 'smooth',
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.
       tts: new URLSearchParams(location.search).get('tts') === 'gemini' ? 'gemini' : 'fish', geminiKey: new URLSearchParams(location.search).get('tts') === 'gemini', geminiVoice: 'Kore',
@@ -1434,7 +1497,13 @@
       // A look change comes back as new state, as from the sidecar, so Jarvis's reaction can be seen.
       if (args.msg?.type === 'copy_problem') setTimeout(() => window.__panel({ kind: 'copied', which: 'problem', ok: q.get('copy') !== 'fail' }), 150);
       const id = args.msg?.id ?? '';
+      if (args.msg?.type === 'panel_gesture_phrase') {
+        s.gesturePhrase = args.msg.phrase.trim();
+        setTimeout(() => window.__panel({ kind: 'state', state: s }), 120);
+      }
       if (id.startsWith('size:')) { s.size = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id.startsWith('font:') && JarvisFonts.choices.some((f) => f.id === id.slice(5))) { s.font = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id.startsWith('model-quality:')) { s.modelQuality = JarvisModelQuality.pick(id.slice(14)).id; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('tts:')) { s.tts = id.slice(4); s.studio = s.tts === 'voicestudio' ? STUDIO[q.get('studio')] ?? STUDIO.on : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('studiovoice:') && s.studio) { s.studio.voice = id.slice(12) === 'default' ? null : id.slice(12); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'secondbrainclear') { s.secondBrain = { saved: null, using: null, missing: false, found: [] }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

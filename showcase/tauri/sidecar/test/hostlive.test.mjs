@@ -24,6 +24,20 @@ const ctx = {
 vm.runInNewContext(fs.readFileSync(new URL('../../../jarvis/host.js', import.meta.url), 'utf8'), ctx);
 const host = window.__jarvisHost;
 const answers = () => calls.filter(([c, a]) => c === 'sidecar_send' && a.msg.type === 'answer');
+let gestureOn = false, gestureStarts = 0, gestureStops = 0;
+window.Jarvis.gestureControl = {
+  start() { gestureStarts++; gestureOn = true; },
+  stop() { gestureStops++; gestureOn = false; },
+  active: () => gestureOn,
+};
+
+host({ kind: 'gesture_control', action: 'start' });
+assert.equal(gestureStarts, 1, 'the voice command starts camera gesture control');
+host({ kind: 'gesture_control', action: 'stop' });
+assert.equal(gestureStops, 1, 'the stop command turns it off');
+host({ kind: 'gesture_control', action: 'start' });
+host({ kind: 'esc' });
+assert.equal(gestureStops, 2, 'Esc turns the camera off');
 
 host({ kind: 'live', state: 'connecting', hint: 'Live · Connecting…' });
 assert.equal(bubbles.at(-1).opts.placeholder, 'Live · Connecting…');

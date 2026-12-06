@@ -256,6 +256,8 @@ console.log('shape radius tests: passed');
   assert.match(one({ kind: 'model', parts: [{ shape: 'box', motion: { do: 'spin', secs: 0 } }] })[0], /secs \(one full cycle\) must be between/);
   assert.ok(!ok({ beats: [{ say: 'x', marks: [{ kind: 'model', parts: [{ shape: 'box', motion: { do: 'explode' } }] }] }] }), 'unknown motion');
   assert.match(one({ kind: 'model' })[0], /needs parts/);
+  fine({ kind: 'model', preset: 'four_stroke_engine' }, 'the engine cutaway can be drawn without generated parts');
+  assert.match(one({ kind: 'model', preset: 'four_stroke_engine', parts: [{ shape: 'box' }] })[0], /preset or custom parts/);
   // Regression: a live run gave size: 2 for a cylinder and the whole drawing was refused for it.
   assert.deepEqual(DrawArgs.parse({ beats: [{ say: 'x', marks: [{ kind: 'model', parts: [{ shape: 'sphere', size: 2 }] }] }] }).beats[0].marks[0].parts[0].size, [2, 2, 2], 'one number for a size is that size every way');
   assert.ok(!ok({ beats: [{ say: 'x', marks: [{ kind: 'model', parts: [{ shape: 'sphere', size: [1, 2] }] }] }] }), 'a size of two numbers is still wrong');

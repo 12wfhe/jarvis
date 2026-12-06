@@ -12,6 +12,8 @@ mod sidecar;
 mod snapshot;
 mod tap;
 mod voice;
+#[cfg(windows)]
+mod gesture_camera;
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -33,6 +35,7 @@ use voice::{init_hotkeys, set_esc, set_hotkey, start_voice, stop_voice, to_voice
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 /// The overlay window the sidekick lives in. It moves to whichever screen the cursor is on.
 static SIDEKICK_OVERLAY: Mutex<Option<String>> = Mutex::new(None);
+static WORKSPACE_OPEN: AtomicBool = AtomicBool::new(false);
 /// The setup guide is open: voice events go to it (for the "try it" test) instead of the agent.
 static ONBOARDING: AtomicBool = AtomicBool::new(false);
 const ONBOARDING_LABEL: &str = "onboarding";
@@ -91,6 +94,16 @@ fn is_overlay(label: &str) -> bool {
     label.starts_with("overlay-")
 }
 
+#[tauri::command]
+fn gesture_camera_request(window: WebviewWindow, on: bool) {
+    #[cfg(windows)]
+    if is_overlay(window.label()) {
+        gesture_camera::request(window.label(), on);
+    }
+    #[cfg(not(windows))]
+    let _ = (window, on);
+}
+
 fn to_sidecar(app: &AppHandle, msg: &Value) {
     if let Some(stdin) = app.state::<Sidecar>().0.lock().unwrap().as_mut() {
         let _ = writeln!(stdin, "{msg}");
@@ -116,6 +129,11 @@ fn to_overlays(app: &AppHandle, msg: &Value) {
 }
 
 fn to_panel(app: &AppHandle, msg: &Value) {
+    if WORKSPACE_OPEN.load(Ordering::Relaxed) {
+        if let Some(w) = sidekick_window(app) {
+            let _ = w.eval(format!("window.Jarvis?.workspace?.panelMessage({msg})"));
+        }
+    }
     if let Some(w) = app.get_webview_window(PANEL_LABEL) {
         let _ = w.eval(format!("window.__panel&&__panel({msg})"));
     }
@@ -331,12 +349,15 @@ fn sidecar_send(app: AppHandle, msg: Value) {
 /// The input bubble needs keystrokes: make the overlay key while typing, then hand focus back.
 #[tauri::command]
 fn set_typing(app: AppHandle, window: WebviewWindow, on: bool) {
-    let was = TYPING.swap(on, Ordering::Relaxed);
-    let _ = window.set_focusable(on);
+    let workspace = WORKSPACE_OPEN.load(Ordering::Relaxed)
+        && SIDEKICK_OVERLAY.lock().unwrap().as_deref() == Some(window.label());
+    let focusable = on || workspace;
+    let was = TYPING.swap(focusable, Ordering::Relaxed);
+    let _ = window.set_focusable(focusable);
     // COSMIC: the unmanaged overlay can't get the keyboard, so it's an ordinary window while typing (linux.rs).
     #[cfg(target_os = "linux")]
-    if linux::unmanaged_overlay() && was != on {
-        linux::set_unmanaged(&window, !on, on);
+    if linux::unmanaged_overlay() && was != focusable {
+        linux::set_unmanaged(&window, !focusable, focusable);
     }
     let _ = was;
     if on {
@@ -359,7 +380,7 @@ fn set_typing(app: AppHandle, window: WebviewWindow, on: bool) {
                 let _: () = msg_send![ns_app, activateIgnoringOtherApps: Bool::YES];
             });
         }
-    } else {
+    } else if !workspace {
         #[cfg(target_os = "macos")]
         let _ = app.run_on_main_thread(|| unsafe {
             use objc2::runtime::AnyObject;
@@ -369,6 +390,22 @@ fn set_typing(app: AppHandle, window: WebviewWindow, on: bool) {
         });
     }
     let _ = &app;
+}
+
+#[tauri::command]
+fn workspace_mode(app: AppHandle, window: WebviewWindow, on: bool) {
+    if SIDEKICK_OVERLAY.lock().unwrap().as_deref() != Some(window.label()) {
+        return;
+    }
+    WORKSPACE_OPEN.store(on, Ordering::Relaxed);
+    let _ = window.set_always_on_top(!on);
+    #[cfg(windows)]
+    let _ = window.set_skip_taskbar(!on);
+    if on {
+        let _ = window.unminimize();
+        let _ = window.set_ignore_cursor_events(false);
+    }
+    set_typing(app, window, on);
 }
 
 /// Runs the voice helper in a one-shot permission mode and returns what it printed.
@@ -729,6 +766,9 @@ pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
 /// Opens the panel by the icon (or closes it if it's open). `toggle`: false from the menu's Open Panel, which
 /// only opens. The icon's rect comes with a click; from the menu, it's asked for.
 fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
+    if (cfg!(windows) || WORKSPACE_OPEN.load(Ordering::Relaxed)) && show_workspace(app, true) {
+        return;
+    }
     let existing = app.get_webview_window(PANEL_LABEL);
     if let Some(w) = &existing {
         if w.is_visible().unwrap_or(false) {
@@ -1040,8 +1080,22 @@ fn follow_cursor(app: &AppHandle) {
     }
 }
 
+fn sidekick_window(app: &AppHandle) -> Option<WebviewWindow> {
+    let label = SIDEKICK_OVERLAY.lock().unwrap().clone()?;
+    app.get_webview_window(&label)
+}
+
+fn show_workspace(app: &AppHandle, settings: bool) -> bool {
+    let Some(w) = sidekick_window(app) else { return false };
+    let mode = if settings { "settings" } else { "workspace" };
+    w.eval(format!(r#"if (window.__jarvisHost) __jarvisHost({{kind:"workspace",settings:{settings}}}); else window.JARVIS_WORKSPACE_START="{mode}";"#)).is_ok()
+}
+
 /// Move the sidekick's overlay to the screen containing (x, y) (cursor_global's units), if it isn't there.
 fn move_sidekick_to(app: &AppHandle, x: f64, y: f64) {
+    if WORKSPACE_OPEN.load(Ordering::Relaxed) {
+        return;
+    }
     let Some(label) = SIDEKICK_OVERLAY.lock().unwrap().clone() else { return };
     let Some(w) = app.get_webview_window(&label) else { return };
     let Ok(Some(mon)) = app.monitor_from_point(x, y) else { return };
@@ -1087,7 +1141,9 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         let scale = mon.scale_factor();
         let pos = mon.position().to_logical::<f64>(scale);
         let size = mon.size().to_logical::<f64>(scale);
-        let init = format!("window.JARVIS_ONLY=[{}];window.JARVIS_AUTOSOUND=true;window.JARVIS_UNIT=400;", mine.join(","));
+        let sidekick = mine.iter().any(|id| id == "\"sidekick\"");
+        let start = if sidekick && WORKSPACE_OPEN.load(Ordering::Relaxed) { "\"workspace\"" } else { "null" };
+        let init = format!("window.JARVIS_ONLY=[{}];window.JARVIS_AUTOSOUND=true;window.JARVIS_UNIT=400;window.JARVIS_WORKSPACE_START={start};window.JARVIS_WORKSPACE_PRIMARY={};", mine.join(","), cfg!(windows) && sidekick);
         // Linux: the page reports its click areas (host.js). Linux and Windows: the window stops a pixel short of the
         // screen, as one of exactly its size is taken for a fullscreen app (GNOME then hides its top bar; Windows
         // draws a strip by an auto-hidden taskbar, #58).
@@ -1096,7 +1152,7 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         #[cfg(not(target_os = "macos"))]
         let size = tauri::LogicalSize::new(size.width, size.height - 1.0);
         let label = format!("overlay-{gen}-{i}");
-        if mine.iter().any(|id| id == "\"sidekick\"") {
+        if sidekick {
             *SIDEKICK_OVERLAY.lock().unwrap() = Some(label.clone());
         }
         // COSMIC: built hidden, then shown unmanaged (linux.rs set_unmanaged).
@@ -1123,6 +1179,8 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
             .inner_size(size.width, size.height)
             .initialization_script(init)
             .build()?;
+        #[cfg(windows)]
+        gesture_camera::install(&w);
         w.set_ignore_cursor_events(true)?;
         #[cfg(target_os = "linux")]
         if unmanaged {
@@ -1896,9 +1954,7 @@ fn cli_action(args: &[String]) -> Option<&'static str> {
     args.iter().skip(1).find_map(|a| ACTIONS.into_iter().find(|f| a.strip_prefix("--") == Some(*f)))
 }
 
-/// A second launch quit and handed its arguments over (the single-instance plugin). A plain one summons the
-/// Jarvis and, on Windows and Linux, opens the panel: Windows 11 hides a new tray icon behind the ^ arrow and many
-/// Linux desktops show none, so opening Jarvis again from the Start menu or the app list is the way in.
+/// A second launch hands its arguments over. A plain Windows launch brings the Workspace forward.
 fn second_launch(app: &AppHandle, args: &[String]) {
     match cli_action(args) {
         Some("summon") => to_overlays(app, &json!({ "kind": "summon" })),
@@ -1906,10 +1962,7 @@ fn second_launch(app: &AppHandle, args: &[String]) {
         // The sidecar's to do: it knows whether voice is on and ready, and owns the ask bubble and the list.
         Some(action) => to_sidecar(app, &json!({ "type": "cli", "action": action })),
         None if cfg!(target_os = "linux") => show_panel(app, None, false),
-        None if cfg!(windows) => {
-            to_overlays(app, &json!({ "kind": "summon" }));
-            show_panel(app, None, false);
-        }
+        None if cfg!(windows) => { show_workspace(app, false); }
         None => to_overlays(app, &json!({ "kind": "summon" })),
     }
 }
@@ -1932,10 +1985,11 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window, gesture_camera_request, workspace_mode])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => app.exit(0),
             "restart" => spawn_sidecar(app),
+            "workspace" => { show_workspace(app, false); }
             id => to_sidecar(app, &json!({ "type": "menu", "id": id })),
         })
         .setup(|app| {
@@ -1956,7 +2010,9 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = e {
-                        show_panel(tray.app_handle(), Some(rect), true);
+                        if !cfg!(windows) || !show_workspace(tray.app_handle(), false) {
+                            show_panel(tray.app_handle(), Some(rect), true);
+                        }
                     }
                 });
             #[cfg(target_os = "macos")]
@@ -1969,12 +2025,10 @@ fn main() {
             }
             tray.build(app)?;
 
+            // The sidecar sends the platform defaults or saved shortcuts at startup.
             init_hotkeys(app.handle());
-            if let Err(e) = set_hotkey(0, "Control+Alt+KeyS") {
-                eprintln!("could not register the show/hide shortcut: {e}");
-            }
-            if let Err(e) = set_hotkey(1, "Control+Alt+KeyA") {
-                eprintln!("could not register the area shortcut: {e}");
+            if cfg!(windows) && cli_action(&std::env::args().collect::<Vec<_>>()).is_none() {
+                WORKSPACE_OPEN.store(true, Ordering::Relaxed);
             }
             #[cfg(target_os = "macos")]
             refresh_screen_notches();

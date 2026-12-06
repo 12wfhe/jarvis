@@ -58,6 +58,12 @@ cd jarvis/showcase/tauri
 4. It points, draws or clicks
 ```
 
+On Windows, opening Jarvis brings up the **Workspace**. You can also choose **Open Workspace** from the tray menu. Ask Jarvis for an explanation, select a mind-map branch to inspect it, or open the four-stroke engine to try the controls. Open **Settings** in the Workspace to change options such as the reply font, 3D rendering quality, and shortcuts.
+
+The current 3D model or mind map stays in the Workspace between turns. When a new visual explanation is ready, it takes over the main view. The circle and its bubble show when Jarvis is listening, thinking, or responding.
+
+Toggle **Gesture control** in the Workspace or **Gestures** on a 3D card. The webcam tracks your hands on-device and the view shows a digital skeleton of each hand. Move an open palm to rotate, move a thumb-and-index pinch to pan, and spread or twist two pinches to zoom or turn. While Jarvis is listening in Classic mode, say **"Gesture control"** to start or **"Stop gesture control"** to stop. Change the activation phrase under **Settings → Listening → Talking**. Turning gesture control off, pressing Esc, or closing the view releases the webcam.
+
 <p align="center"><img src="docs/art/jarvis-shows-you-how.gif" width="49%" alt="Jarvis rings the button to click"> <img src="docs/art/jarvis-explains.gif" width="49%" alt="Jarvis sketches an answer on screen"></p>
 
 ## Second brain

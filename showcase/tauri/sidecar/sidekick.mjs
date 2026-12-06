@@ -5,6 +5,8 @@
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { CONFIG_PATH, DATA_DIR, JARVIS_DIR } from './datadir.mjs';
+import fonts from '../../jarvis/fonts.js';
+import modelQuality from '../../jarvis/model-quality.js';
 import { Agent } from '@kenkaiiii/gg-agent';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { codexModels, probeCodex, resolveCodex } from './codex.mjs';
@@ -34,6 +36,7 @@ import { briefNote } from './brief.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
 import { cleanWakeName, wakeName } from './wakename.mjs';
+import { DEFAULT_GESTURE_PHRASE, gestureControlAction, validGesturePhrase } from './gesture-command.mjs';
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE_MODE, liveVoiceOf, setLiveVoice, setVoiceMode, voiceModeOf } from './voicemode.mjs';
 import { cancelHighlightOpen, createLiveCall, lookAtArea, openForHighlight } from './livecall.mjs';
 import { listenThenAsk } from './areaask.mjs';
@@ -139,6 +142,9 @@ const DEFAULTS = {
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
+  font: 'martian', // reply and drawing font (fonts.js); the panel keeps its own UI font
+  gesturePhrase: DEFAULT_GESTURE_PHRASE,
+  modelQuality: modelQuality.pick().id,
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
   liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
@@ -2226,7 +2232,8 @@ function menu() {
   const items = [
     { id: 'status', label: status, enabled: false },
     { sep: true },
-    { id: 'panel', label: 'Open Panel…' },
+    { id: 'panel', label: 'Settings…' },
+    { id: 'workspace', label: 'Open Workspace…' },
     { id: 'show', label: `Show ${lookName()}`, ...(HOTKEYS_OK ? { accel: keys().summon } : {}) },
     { id: 'ask', label: `Ask ${lookName()}…`, enabled: !busy },
     ...(SNAP_OK ? [{ id: 'snap', label: 'Ask About an Area…', accel: keys().snap }] : []),
@@ -2288,6 +2295,7 @@ function panelState() {
   const current = getModel(config.model);
   const doing = activity.doing();
   return {
+    gesturePhrase: validGesturePhrase(config.gesturePhrase) ?? DEFAULT_GESTURE_PHRASE,
     version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
@@ -2335,6 +2343,8 @@ function panelState() {
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
+    font: fonts.pick(config.font).id, fonts: fonts.choices,
+    modelQuality: modelQuality.pick(config.modelQuality).id,
     voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
@@ -2415,6 +2425,8 @@ function onVoice(m) {
   else if (m.type === 'voice' && m.text?.trim()) {
     // Key release to the words arriving (mic tail and the recogniser finishing), to see what that step costs.
     if (typeof m.ms === 'number') logLine('voice_final', { ms: m.ms, via: String(m.via ?? ''), chars: m.text.trim().length });
+    const gestureAction = gestureControlAction(m.text, config.gesturePhrase);
+    if (gestureAction) { ui({ kind: 'gesture_control', action: gestureAction }); return; }
     onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
@@ -2594,6 +2606,15 @@ async function onMenu(id, via) {
   else if (id.startsWith('local:connect:')) connectServer(id.slice(14));
   else if (id.startsWith('local:remove:')) removeServer(id.slice(13));
   else if (id.startsWith('size:') && SIZES.some(([s]) => s === id.slice(5))) { config.size = id.slice(5); saveConfig(); ui({ kind: 'size', size: config.size }); menu(); }
+  else if (id.startsWith('font:') && fonts.choices.some((f) => f.id === id.slice(5))) { config.font = id.slice(5); saveConfig(); ui({ kind: 'font', font: config.font }); menu(); }
+  else if (id.startsWith('model-quality:')) {
+    const quality = id.slice(14);
+    if (!modelQuality.choices.some((choice) => choice.id === quality)) return;
+    config.modelQuality = quality;
+    saveConfig();
+    ui({ kind: 'model_quality', quality });
+    menu();
+  }
   else if (id.startsWith('look:')) setLook(id.slice(5));
   else if (/^voicemode_(classic|live)$/.test(id)) switchVoiceMode(id.slice(10));
   else if (id === 'replies:text') setReplies('text');
@@ -2978,6 +2999,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
+  else if (m.type === 'panel_gesture_phrase') {
+    const phrase = validGesturePhrase(m.phrase);
+    if (!phrase) panelNote('Use 1–64 characters with a letter or number. Choose a phrase different from the stop command.', true);
+    else {
+      config.gesturePhrase = phrase;
+      saveConfig();
+      panel();
+      panelNote('Gesture activation phrase saved.');
+    }
+  }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
     const id = typeof m.kind === 'string' ? m.kind : m.provider;
     const label = PROVIDER_LABELS[m.provider] ?? m.provider;
@@ -2993,6 +3024,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'sound', on: config.sound });
     notchUi();
     ui({ kind: 'size', size: sizeNow() });
+    ui({ kind: 'font', font: fonts.pick(config.font).id });
+    ui({ kind: 'model_quality', quality: modelQuality.pick(config.modelQuality).id });
     ui({ kind: 'look', look: config.look ?? DEFAULT_LOOK });
     if (config.onboarded) ui({ kind: 'greet' });
     agents.sync();

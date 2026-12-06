@@ -7,6 +7,8 @@
   <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Jarvis listens while you hold your talk shortcut.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Jarvis uses the camera when you enable gesture control to rotate, move, or zoom a 3D model on this device.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>Jarvis turns what you say into text, on your Mac.</string>
   <key>NSDesktopFolderUsageDescription</key>

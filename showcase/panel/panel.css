@@ -41,6 +41,10 @@ html, body { height: 100%; background: transparent; }
   100% { transform: scaleY(0.012) scaleX(0); opacity: 0; }
 }
 .frame.shut { opacity: 0; }
+.embedded .frame { border: 0; background: var(--bg); }
+.embedded .frame.opening, .embedded .frame.shutting { animation: none; }
+.embedded .head { padding: 8px var(--gut); }
+.embedded .avatar { display: none; }
 
 /* Rows dissolve in through an LED dither, one after another from top to bottom, and nothing slides: a
    quarter of the dots, then half (a checkerboard), then three quarters, then the whole row. --i: the row's
@@ -105,6 +109,15 @@ html, body { height: 100%; background: transparent; }
 .looktile .name { font: 700 var(--t-small)/1.25 var(--mono); font-stretch: 87.5%; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
 .looktile:hover { --bc: var(--line-hi); color: var(--ink); }
 .looktile[aria-checked="true"] { --bc: var(--accent); --fill: #0a2a28; color: var(--accent); }
+
+.font-preview { padding: 16px; border: 1px solid var(--line-hi); background: var(--panel); color: var(--ink); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.font-preview p { margin: 0 0 10px; }
+.font-preview p:last-child { margin-bottom: 0; }
+.font-preview-title { font-weight: 700; }
+.font-preview-detail { color: var(--ink-2); font-size: 12px; }
+.model-preview { margin: 0; padding: 8px; text-align: center; border: 1px solid var(--line-hi); background: var(--panel); }
+.model-preview canvas { display: block; width: min(100%, 320px); height: auto; margin: auto; }
+.model-preview figcaption { margin-top: 6px; font-size: var(--t-small); color: var(--ink-2); }
 
 /* ---------- About: who made it ---------- */
 

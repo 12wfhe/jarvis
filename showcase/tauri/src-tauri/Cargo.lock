@@ -1803,6 +1803,8 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "webview2-com",
+ "windows-core",
  "x11rb 0.14.0",
  "zbus 6.5.0",
 ]

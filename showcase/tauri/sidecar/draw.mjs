@@ -48,10 +48,11 @@ const Mark = z.object({
   keys: z.array(z.object({ tone: z.enum(TONES), text: z.string().min(1).max(40) })).max(8).optional(),
   events: z.array(z.object({ when: z.string().min(1).max(16), text: z.string().min(1).max(60) })).max(10).optional(),
   smiles: z.string().min(1).max(200).optional(),
+  preset: z.enum(['four_stroke_engine']).optional(),
   parts: z.array(z.object({
     // One number for a size means that size every way (models write size: 2 for a ball or a cube).
     shape: z.enum(SHAPES), at: triple.optional(), size: z.preprocess((v) => (typeof v === 'number' ? [v, v, v] : v), triple).optional(), rot: triple.optional(),
-    tone: z.enum(TONES).optional(), label: z.string().max(30).optional(),
+    tone: z.enum(TONES).optional(), label: z.string().max(30).optional(), material: z.enum(['metal', 'matte']).optional(),
     motion: z.object({ do: z.enum(MOTIONS), axis: z.enum(['x', 'y', 'z']).optional(), around: triple.optional(), to: triple.optional(), secs: num.optional() }).optional(),
   })).max(LIMITS.parts3d).optional(),
   nodes: z.array(z.object({ id: z.string().min(1).max(16), text: z.string().min(1).max(60), shape: z.enum(NODE_SHAPES).optional(), tone: z.enum(TONES).optional() })).max(LIMITS.nodes).optional(),
@@ -171,6 +172,7 @@ function idProblems(list, what) {
 }
 const CHECKS = {
   model(m) {
+    if (m.preset === 'four_stroke_engine') return m.parts?.length ? ['give the preset or custom parts, not both.'] : [];
     if (!m.parts?.length) return ['needs parts.'];
     const out = [];
     m.parts.forEach((p, k) => {

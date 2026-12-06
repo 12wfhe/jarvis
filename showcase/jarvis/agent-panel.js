@@ -1,7 +1,8 @@
 // The research card: when an answer comes from the web (a search or a fetched page) or turns into a list, it
 // streams into this card instead of Jarvis's speech bubble, as a one-line answer, points and the sites
 // it used, with full markdown (markdown.js). It opens where the drawn cards go (the next free spot from the left,
-// beside the window) and stays put while Jarvis keeps following the cursor. Drag it by its top bar.
+// beside the window) and stays put while Jarvis keeps following the cursor. Drag the top bar to move it or
+// the bottom-right handle to resize it.
 // Real type in the setup guide's look (pixel frame, Martian Mono), scrollable, closable, links open in the browser.
 // The overlay is click-through, so the host asks Jarvis.panelHit(x, y) whether the cursor is over it.
 // API: Jarvis.panel.open({ status, near }) .status(text) .append(text) .end() .fail(text) .close() .isOpen .onLink
@@ -19,7 +20,7 @@
     0 calc(100% - var(--s) * 2), 0 calc(var(--s) * 2), var(--s) calc(var(--s) * 2), var(--s) var(--s), calc(var(--s) * 2) var(--s));
   position: fixed; z-index: 5; width: 380px; display: flex; flex-direction: column;
   background: var(--line-hot); clip-path: var(--notch); padding: 2px; box-sizing: border-box;
-  font: 400 12.5px/1.6 "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; color: var(--ink);
+  font: 400 12.5px/1.6 var(--output-font, "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace); color: var(--ink);
   filter: drop-shadow(0 0 10px rgba(120, 255, 226, .18)) drop-shadow(0 8px 22px rgba(0, 0, 0, .45));
   opacity: 0; transform: translateX(-8px) scale(.98); transform-origin: top left;
   transition: opacity .16s var(--ease), transform .16s var(--ease); pointer-events: auto; cursor: default; }
@@ -35,11 +36,16 @@
 .rp-x { all: unset; width: 26px; height: 26px; display: grid; place-items: center; color: var(--ink-3); cursor: pointer; flex: none; }
 .rp-x:hover { color: var(--ink); background: #0d2a2a; }
 .rp-x:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.rp-body { overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; min-width: 0; padding: 12px 16px 14px; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; }
+.rp-grip { all: unset; position: absolute; right: 2px; bottom: 2px; width: 23px; height: 23px;
+  color: var(--line-hot); cursor: nwse-resize; touch-action: none; user-select: none; }
+.rp-grip svg { position: absolute; right: 4px; bottom: 4px; pointer-events: none; }
+.rp-grip:hover, .rp-grip:focus-visible, .rp.drag .rp-grip { color: var(--accent); }
+.rp-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rp-body { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; min-width: 0; padding: 12px 16px 14px; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; }
 .rp-body > :first-child { margin-top: 0; }
 .rp-body p { margin: 0 0 8px; }
 .rp-body p.lead { font-weight: 600; font-size: 13.5px; line-height: 1.5; color: var(--ink); margin-bottom: 10px; }
-.rp-body h4 { margin: 12px 0 6px; font: 600 11px/1.3 "Martian Mono", "Jarvis Arabic", ui-monospace, monospace; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+.rp-body h4 { margin: 12px 0 6px; font: 600 11px/1.3 var(--output-font, "Martian Mono", "Jarvis Arabic", ui-monospace, monospace); letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
 .rp-body ul, .rp-body ol { margin: 0 0 8px; padding: 0; list-style: none; }
 .rp-body li { position: relative; padding-left: 16px; margin: 0 0 6px; color: var(--ink-2); }
 .rp-body ul > li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; background: var(--accent); }
@@ -51,8 +57,8 @@
 .rp-body s { color: var(--ink-3); }
 .rp-body code { font: inherit; color: var(--accent); }
 /* Arabic and Hebrew paragraphs (dir=auto): the Arabic font first, for its own word spacing; code stays monospace. */
-.rp-body :dir(rtl) { font-family: "Jarvis Arabic RTL", "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; }
-.rp-body pre, .rp-body code, .rp-body :dir(rtl) pre, .rp-body :dir(rtl) code { font-family: "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace; }
+.rp-body :dir(rtl) { font-family: "Jarvis Arabic RTL", var(--output-font, "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace); }
+.rp-body pre, .rp-body code, .rp-body :dir(rtl) pre, .rp-body :dir(rtl) code { font-family: var(--output-font, "Martian Mono", "Jarvis Arabic", ui-monospace, Menlo, monospace); }
 .rp-body a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; cursor: pointer; }
 .rp-body a:hover { color: #a8ffed; }
 .rp-body a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -60,7 +66,7 @@
 .rp-body blockquote { margin: 0 0 8px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-hi); color: var(--ink-2); }
 .rp-body blockquote p { margin: 0 0 4px; }
 .rp-body pre { margin: 0 0 10px; padding: 9px 11px; background: #030c0d; border: 1px solid #12302e; overflow-x: auto;
-  font: 400 11.5px/1.55 "Martian Mono", "Jarvis Arabic", ui-monospace, monospace; color: var(--ink-2); white-space: pre; }
+  font: 400 11.5px/1.55 var(--output-font, "Martian Mono", "Jarvis Arabic", ui-monospace, monospace); color: var(--ink-2); white-space: pre; }
 .rp-body pre code { color: inherit; }
 .rp-body hr { border: 0; border-top: 1px solid #12302e; margin: 10px 0; }
 .rp-table { overflow-x: auto; margin: 0 0 10px; }
@@ -125,7 +131,9 @@
     }
   };
 
-  let el = null, body = null, statusEl = null, text = '', streaming = false, raf = 0, closeTimer = 0, hovered = false, follow = true, drag = null;
+  const DEFAULT_WIDTH = 380, MIN_WIDTH = 240, MIN_HEIGHT = 126;
+  let el = null, body = null, statusEl = null, text = '', streaming = false, raf = 0, closeTimer = 0, hovered = false, follow = true;
+  let drag = null, userSize = null;
   // Older versions kept where it was last dragged and opened every later card there: that spot is forgotten.
   try { localStorage.removeItem('roamies.cardPos'); } catch {} // its name from before the rename
   const build = () => {
@@ -140,23 +148,24 @@
     const x = document.createElement('button'); x.className = 'rp-x'; x.type = 'button'; x.setAttribute('aria-label', 'Close');
     x.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></svg>';
     x.addEventListener('click', () => api.close());
+    const grip = mk('button', 'rp-grip'); grip.type = 'button';
+    grip.title = 'Drag to resize. Use arrow keys when focused.';
+    grip.setAttribute('aria-label', 'Resize answer');
+    grip.innerHTML = '<svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true"><path d="M1 12L12 1M6 12l6-6M11 12l1-1" stroke="currentColor" stroke-width="1.5"/></svg>';
     body = document.createElement('div'); body.className = 'rp-body';
     // Scrolling up to reread stops the auto-follow; scrolling back to the bottom resumes it.
     body.addEventListener('scroll', () => { follow = body.scrollTop + body.clientHeight >= body.scrollHeight - 8; }, { passive: true });
     head.append(dot, statusEl, x);
-    // Drag it by the top bar; it stays where it's put.
-    head.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('.rp-x')) return;
-      const r = el.getBoundingClientRect();
-      drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
-      el.classList.add('drag');
-      try { head.setPointerCapture(e.pointerId); } catch {}
+    bindDrag(head, (e) => !e.target.closest('.rp-x'), (d, dx, dy) => moveTo(d.left + dx, d.top + dy));
+    bindDrag(grip, () => true, (d, dx, dy) => resizeTo(d.w + dx, d.h + dy, d.left, d.top));
+    grip.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 40 : 16;
+      const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+      if (!delta) return;
       e.preventDefault();
+      e.stopPropagation();
+      resizeTo(el.offsetWidth + delta[0], el.offsetHeight + delta[1], el.offsetLeft, el.offsetTop);
     });
-    head.addEventListener('pointermove', (e) => { if (drag) moveTo(e.clientX - drag.dx, e.clientY - drag.dy); });
-    const drop = () => { if (!drag) return; drag = null; el.classList.remove('drag'); };
-    head.addEventListener('pointerup', drop);
-    head.addEventListener('pointercancel', drop);
     // Links open in the browser (through the sidecar's safety check), never inside this overlay.
     body.addEventListener('click', (e) => {
       const a = e.target.closest('a');
@@ -166,11 +175,33 @@
     });
     body.addEventListener('auxclick', (e) => { if (e.target.closest('a')) e.preventDefault(); });
     inner.append(head, body);
-    el.append(inner);
+    el.append(inner, grip);
     el.addEventListener('pointerenter', () => { hovered = true; });
     el.addEventListener('pointerleave', () => { hovered = false; });
     document.body.append(el);
   };
+  function endDrag(e) {
+    if (!drag || (e?.pointerId != null && drag.id !== e.pointerId)) return;
+    const { handle, id } = drag;
+    drag = null;
+    el.classList.remove('drag');
+    if (handle.hasPointerCapture?.(id)) handle.releasePointerCapture(id);
+    e?.stopPropagation();
+  }
+  function bindDrag(handle, accepts, move) {
+    handle.addEventListener('pointerdown', (e) => {
+      if (drag || e.button !== 0 || !accepts(e)) return;
+      drag = { handle, id: e.pointerId, x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+      el.classList.add('drag');
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+      e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (drag?.id === e.pointerId && drag.handle === handle) move(drag, e.clientX - drag.x, e.clientY - drag.y);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(type, endDrag);
+  }
+  addEventListener('blur', () => endDrag());
   const paint = () => {
     raf = 0;
     if (!el) return;
@@ -182,6 +213,29 @@
   const schedule = () => { if (!raf) raf = requestAnimationFrame(paint); };
 
   const bounds = () => { const S = R.safe ?? { top: 0, right: 0, bottom: 0, left: 0 }; return { l: S.left + 8, t: S.top + 8, r: innerWidth - S.right - 8, b: innerHeight - S.bottom - 8 }; };
+  const fitSize = (want, min, max) => Math.round(Math.min(Math.max(1, max), Math.max(min, want)));
+  function applySize() {
+    const B = bounds();
+    el.style.width = `${fitSize(userSize?.w ?? DEFAULT_WIDTH, MIN_WIDTH, B.r - B.l)}px`;
+    el.style.maxHeight = `${Math.max(1, Math.min(B.b - B.t, userSize ? Infinity : 560))}px`;
+    el.style.height = userSize ? `${fitSize(userSize.h, MIN_HEIGHT, B.b - B.t)}px` : '';
+  }
+  function resizeTo(w, h, left, top) {
+    const B = bounds();
+    // Keep the opposite corner anchored and stop at the edge of the usable desktop.
+    left = Math.min(left, Math.max(B.l, B.r - MIN_WIDTH));
+    top = Math.min(top, Math.max(B.t, B.b - MIN_HEIGHT));
+    userSize = { w: fitSize(w, MIN_WIDTH, B.r - left), h: fitSize(h, MIN_HEIGHT, B.b - top) };
+    applySize();
+    moveTo(left, top);
+    if (follow) body.scrollTop = body.scrollHeight;
+  }
+  addEventListener('resize', () => {
+    endDrag();
+    if (!api.isOpen) return;
+    applySize();
+    moveTo(el.offsetLeft, el.offsetTop);
+  });
   // Kept fully on screen, however tall it grows.
   const moveTo = (x, y) => {
     const B = bounds(), w = el.offsetWidth, h = el.offsetHeight;
@@ -192,10 +246,10 @@
   // 320 tall as the answer streams in). Without the drawing layer: just past the cursor and the Sidekick.
   const GROWS_TO = 320;
   const place = (near) => {
+    applySize();
     const B = bounds(), w = el.offsetWidth;
-    el.style.maxHeight = `${Math.min(B.b - B.t, 560)}px`;
     el.style.transformOrigin = 'top left';
-    const spot = R.ink?.spot?.(w, GROWS_TO);
+    const spot = R.ink?.spot?.(w, userSize ? el.offsetHeight : GROWS_TO);
     if (spot) return moveTo(spot[0], spot[1]);
     if (!near) return moveTo(B.l + 8, B.t + 8);
     const [cx, cy] = near.cursor, a = near.buddy;
@@ -208,7 +262,7 @@
   const armClose = () => {
     clearTimeout(closeTimer);
     // Read at leisure: it stays while the cursor is on it, and goes a while after the answer is done.
-    const tick = () => { if (hovered) { closeTimer = setTimeout(tick, 4000); return; } api.close(); };
+    const tick = () => { if (hovered || drag) { closeTimer = setTimeout(tick, 4000); return; } api.close(); };
     closeTimer = setTimeout(tick, 60000);
   };
 
@@ -244,6 +298,7 @@
     close() {
       clearTimeout(closeTimer);
       if (!el || !el.classList.contains('on')) return;
+      endDrag();
       el.classList.remove('on');
       hovered = false;
     },

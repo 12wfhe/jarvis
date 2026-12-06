@@ -30,18 +30,20 @@
   // Linux ("x11" or "wayland", set by the shell): clicks are let through by region instead (below).
   const LINUX = !!window.JARVIS_LINUX;
   const setHot = (h) => { if (!LINUX && h !== hot) { hot = h; invoke('set_hot', { hot: h }).catch(() => { hot = null; }); } };
+  const hotAt = (x, y, t) => !!(Jarvis.workspace?.isOpen || Jarvis.ptr(x, y, t) || Jarvis.gestureControl?.hit?.(x, y));
   window.__jarvisPtr = (x, y, t) => {
     if (!window.Jarvis?.ptr) return;
     cursor = [x, y];
     Jarvis.ink?.ptr(x, y);
     Jarvis.askBar?.ptr(x, y);
-    const h = Jarvis.ptr(x, y, t);
-    setHot(h && !handsBusy && !Jarvis.game);
+    setHot(hotAt(x, y, t) && !handsBusy && !Jarvis.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
-  if (!LINUX) setInterval(() => { if (cursor && window.Jarvis?.ptr) setHot(Jarvis.ptr(cursor[0], cursor[1]) && !handsBusy && !Jarvis.game); }, 120);
+  if (!LINUX) setInterval(() => {
+    if (cursor && window.Jarvis?.ptr) setHot(hotAt(...cursor) && !handsBusy && !Jarvis.game);
+  }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
   window.__jarvisGame = (on) => { if (!window.Jarvis) return; Jarvis.game = !!on; if (on) setHot(false); };
@@ -55,7 +57,10 @@
       if (!window.Jarvis?.hitTest) return;
       const rects = [];
       const grown = (r) => rects.push(Math.floor(r[0]) - 8, Math.floor(r[1]) - 8, Math.ceil(r[2]) + 16, Math.ceil(r[3]) + 16);
+      if (Jarvis.workspace?.isOpen) grown([0, 0, innerWidth, innerHeight]);
       for (const r of Jarvis.inkRects?.() ?? []) grown(r);
+      const gesture = Jarvis.gestureControl?.rect?.();
+      if (gesture) grown(gesture);
       const card = Jarvis.panelRect?.();
       if (card) grown(card);
       const bar = Jarvis.askBarRect?.();
@@ -114,6 +119,10 @@
     const a = getAgent();
     if (!a) return;
     if (ask) finishAsk(null);
+    if (Jarvis.workspace?.isOpen) {
+      ask = { id: m.id, bar: !!m.bar, h: Jarvis.workspace.prompt(m, finishAsk), workspace: true, label: null };
+      return;
+    }
     if (m.bar && bar && !m.mask && !m.choices) {
       // What it's saying stays up while you type: only what's sent interrupts it.
       ask = { id: m.id, bar: true, h: { close: () => bar.close(), focus() {} }, choices: null, sel: -1, label: null };
@@ -138,6 +147,7 @@
     if (choices) { ask.label = field.getAttribute('aria-label'); field.setAttribute('aria-label', `${question} Press Y to allow or N to decline.`); }
     focusField();
   };
+  if (Jarvis.workspace) Jarvis.workspace.onClose = () => { if (ask?.workspace) finishAsk(null); };
   // The bubble draws the caret where the field has it, so moving back to fix a word shows where typing goes.
   const syncField = () => ask && !ask.bar && !ask.choices && ask.h.set(field.value, field.selectionDirection === 'backward' ? field.selectionStart : field.selectionEnd);
   field.addEventListener('input', syncField);
@@ -276,6 +286,7 @@
   function agentEvent(e) {
     const a = getAgent();
     if (!a) return;
+    Jarvis.workspace?.reply(e);
     switch (e.type) {
       case 'start':
         dropAutoListen();
@@ -515,6 +526,8 @@
   };
   window.__jarvisMoved = () => {
     dropAutoListen();
+    Jarvis.workspace?.close();
+    Jarvis.gestureControl?.stop();
     const a = getAgent();
     if (ask) finishAsk(null);
     endTalk(); listen?.close(); listen = null;
@@ -531,6 +544,26 @@
     if (held) { held.q.push(m); return; }
     if (m.kind === 'notch') { if (Jarvis.notch) { Jarvis.notch.enabled = !!m.on; if (m.style) Jarvis.notch.style = m.style; if (!m.on) Jarvis.notch.close(); } return; }
     if (m.kind === 'sound') { if (Jarvis.sfx) Jarvis.sfx.enabled = m.on; return; }
+    if (m.kind === 'font') { Jarvis.fonts?.set(m.font); return; }
+    if (m.kind === 'model_quality') { Jarvis.ink3d?.setQuality(m.quality); Jarvis.ink?.modelQualityChanged(); return; }
+    if (m.kind === 'workspace') {
+      if (m.settings) Jarvis.workspace?.openSettings();
+      else Jarvis.workspace?.open();
+      setHot(true);
+      return;
+    }
+    if (m.kind === 'gesture_control') {
+      if (!Jarvis.gestureControl) console.error('gesture control runtime is unavailable');
+      else if (m.action === 'start') {
+        if (!window.JARVIS_ONLY || window.JARVIS_ONLY.includes('sidekick')) {
+          Jarvis.workspace?.closeSettings();
+          Jarvis.gestureControl.start();
+        }
+      }
+      else if (m.action === 'stop') Jarvis.gestureControl.stop();
+      else console.error('gesture control: invalid action', m.action);
+      return;
+    }
     if (m.kind === 'size') { for (const t of Jarvis.tiles ?? []) t.creature.setForm?.(m.size); return; }
     if (m.kind === 'look') {
       for (const t of Jarvis.tiles ?? []) t.creature.setLook?.(m.look);
@@ -561,22 +594,36 @@
     if (m.kind === 'intro') { if (capR()) N().say(m.text); else getAgent().intro(m.x, m.text); return; }
     if (m.kind === 'esc') { onEsc(); return; }
     if (m.kind === 'summon') {
+      if (window.JARVIS_WORKSPACE_PRIMARY && Jarvis.workspace) {
+        if (m.show || !Jarvis.workspace.isOpen) Jarvis.workspace.open();
+        else Jarvis.workspace.close();
+        return;
+      }
       // ⌃⌥S toggles; the menu's Show Sidekick only ever shows.
       const a = getAgent();
       if (m.show || !a.visible) { if (a.show({ summoned: true })) a.act('wave'); }
       else {
         // Sent away mid-answer: it stops talking too, like Esc (#108).
         if (responding || Jarvis.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'hide' }); Jarvis.voiceOut?.stop(); }
+        Jarvis.gestureControl?.stop();
         a.hide();
       }
       return;
     }
-    if (m.kind === 'say') { if (!ask || ask.bar) { if (capR()) N().say(m.text); else getAgent().say(m.text, { mood: m.mood ?? null }); } } // the field leaves the bubble free
+    if (m.kind === 'say') {
+      if (!ask || ask.bar) {
+        Jarvis.workspace?.reply({ type: 'say', text: m.text });
+        if (capR()) N().say(m.text); else getAgent().say(m.text, { mood: m.mood ?? null });
+      }
+    }
     else if (m.kind === 'ask') openAsk(m);
     else if (m.kind === 'cancel_ask') { if (ask?.id === m.id) { ask.id = null; finishAsk(null); } }
     else if (m.kind === 'agent') onAgent(m.e);
-    else if (m.kind === 'voice') onVoice(m);
-    else if (m.kind === 'live') onLive(m);
+    else if (m.kind === 'voice') {
+      Jarvis.workspace?.mic(m);
+      onVoice(m);
+    }
+    else if (m.kind === 'live') { Jarvis.workspace?.live(m); onLive(m); }
     else if (m.kind === 'list') Jarvis.ink?.reminders(m);
     else if (m.kind === 'front_window') Jarvis.sidebar?.front(m);
   };
@@ -589,15 +636,19 @@
   // reminders card does while it shows (it goes by itself in a few seconds).
   // A voice turn counts too: on macOS the sidekick steps away while the mic is on and until the answer shows.
   // So does a Live call, open or being made: Esc hangs it up, the same hang-up as a tap of the talk chord.
-  const up = () => !!(liveOn || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
+  const up = () => !!(liveOn || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || Jarvis.gestureControl?.active?.() || Jarvis.workspace?.isOpen || hearing || waveTurn || Jarvis.voiceOut?.playing());
   function onEsc() {
     dropAutoListen();
+    if (ask?.workspace) { finishAsk(null); return; }
+    if (Jarvis.workspace?.closeSettings()) return;
+    if (Jarvis.gestureControl?.active?.()) { Jarvis.gestureControl.stop(); return; }
     const a = getAgent();
     if (!a || !up()) return;
     if (ask) { finishAsk(null); return; }
     if (liveOn) { send({ type: 'live_hangup', via: 'esc' }); return; }
     if (hearing) { hearing = false; send({ type: 'listen_cancel' }); return; }
     if (responding || Jarvis.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'esc' }); Jarvis.voiceOut?.stop(); return; }
+    if (Jarvis.workspace?.isOpen) { Jarvis.workspace.close(); return; }
     // A drawing on screen: Esc takes it all away (and the sidecar forgets its parts).
     if (Jarvis.ink?.busy) { Jarvis.ink.clear({ all: true }); send({ type: 'ink_cleared' }); return; }
     if (Jarvis.panel?.isOpen) Jarvis.panel.close();
@@ -606,8 +657,14 @@
     if (a.visible) a.hide();
   }
   let escUp = null;
+  document.addEventListener('keydown', (event) => {
+    if (Jarvis.workspace?.isOpen && event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      onEsc();
+    }
+  });
   setInterval(() => {
-    const on = up();
+    const on = !Jarvis.workspace?.isOpen && up();
     if (on !== escUp) { escUp = on; invoke('esc_watch', { on }).catch(() => { escUp = null; }); }
   }, 150);
 
@@ -619,6 +676,10 @@
     a.setAuto(true);
     a.hide({ instant: true });
     send({ type: 'ui_ready' });
+    if (window.JARVIS_WORKSPACE_START) {
+      window.__jarvisHost({ kind: 'workspace', settings: window.JARVIS_WORKSPACE_START === 'settings' });
+      window.JARVIS_WORKSPACE_START = null;
+    }
   };
   ready();
 })();

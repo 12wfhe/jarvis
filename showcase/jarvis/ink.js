@@ -15,6 +15,16 @@
   const LED = ['#051214', '#0e5c60', '#28c4b8', '#78ffe2', '#e6fffa'];
   const B4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
   const tone = (t) => TONES[t] || ACC;
+  // A drawing retains the font used to measure it, including when saved as an image. Font changes
+  // affect new drawings; they must not reflow an existing map out from under the pointer.
+  let drawingFont = null;
+  const outputFont = (font) => R.fonts?.resolve(font, drawingFont ?? R.fonts.id) ?? font;
+  function inFont(id, render) {
+    const before = drawingFont;
+    drawingFont = id;
+    try { return render(); } finally { drawingFont = before; }
+  }
+  const drawMark = (m, ...args) => inFont(m.font, () => m.draw(...args));
   const now = () => performance.now() / 1000;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -140,7 +150,7 @@
   // Something changed: draw for at least a little while (entrances, fades) and keep going while anything is live.
   function touch(sec = 0.7) { until = Math.max(until, now() + sec); if (!raf) raf = requestAnimationFrame(render); }
   function add(m) {
-    Object.assign(m, { p: m.p ?? 0, alpha: 1, dx: 0, dy: 0, born: now(), alive: true, z: m.z ?? 3, color: m.color ?? ACC });
+    Object.assign(m, { p: m.p ?? 0, alpha: 1, dx: 0, dy: 0, born: now(), alive: true, z: m.z ?? 3, color: m.color ?? ACC, font: R.fonts?.id ?? 'martian' });
     marks.push(m); touch(); return m;
   }
   // A rect in a mark's own coordinates → on screen: moved by (dx, dy), and for a card zoomed by k from its top left
@@ -169,7 +179,7 @@
           c.save(); c.globalAlpha = m.alpha; c.translate(m.dx, m.dy);
           if ((m.k ?? 1) !== 1) { c.translate(m.ox, m.oy); c.scale(m.k, m.k); c.translate(-m.ox, -m.oy); }
         }
-        try { m.draw(V, Lc, t); } catch (e) { console.error('ink', e); m.alive = false; }
+        try { drawMark(m, V, Lc, t); } catch (e) { console.error('ink', e); m.alive = false; }
         for (const c of [V, Lc]) c.restore();
       }
       for (const c of [V, Lc]) c.restore();
@@ -187,10 +197,14 @@
   function render() {
     raf = 0;
     const t = now();
-    for (let i = marks.length - 1; i >= 0; i--) if (!marks[i].alive) marks.splice(i, 1);
+    for (let i = marks.length - 1; i >= 0; i--) if (!marks[i].alive) {
+      marks[i].dispose?.();
+      marks.splice(i, 1);
+    }
     if (!marks.length) { if (alloc) freeCanvas(); return; }
     if (!alloc) allocate();
     const full = t < until || !!drag || !!sizing || !lastU, live = full ? [] : marks.filter((m) => m.live?.(t));
+    for (const m of marks) if (m.modelInput) placeModelInput(m);
     if (full) {
       let U = null;
       for (const m of marks) U = union(U, grow(markBox(m), 28));
@@ -247,7 +261,7 @@
   // Words typing themselves in; the last couple land white.
   function typed(c, str, x, y, font, color, u, o = {}) {
     str = String(str ?? '');
-    c.save(); c.font = R.rtlFont(str, font); c.textBaseline = o.baseline || 'alphabetic'; c.textAlign = 'left';
+    c.save(); c.font = R.rtlFont(str, font, drawingFont ?? R.fonts?.id); c.textBaseline = o.baseline || 'alphabetic'; c.textAlign = 'left';
     const full = c.measureText(str).width, x0 = o.anchor === 'middle' ? x - full / 2 : o.anchor === 'end' ? x - full : x;
     // With reduced motion the words are simply there.
     const n = reduced() ? str.length : Math.floor(str.length * clamp(u, 0, 1));
@@ -259,7 +273,7 @@
     c.restore();
     return full;
   }
-  const textW = (str, font) => { meas.font = font; return meas.measureText(String(str)).width; };
+  const textW = (str, font) => { meas.font = outputFont(font); return meas.measureText(String(str)).width; };
   // Cut to fit maxW px with an ellipsis (by measured width, not a character count).
   function ellipsize(str, maxW, font) {
     str = String(str ?? '');
@@ -275,7 +289,7 @@
   // Lines of at most w px. A word wider than a line (a link, a long name) is broken across lines; past max rows the
   // last one ends in an ellipsis.
   function wrapRows(str, w, font, max = Infinity) {
-    meas.font = font;
+    meas.font = outputFont(font);
     const fits = (t) => meas.measureText(t).width <= w, rows = [];
     for (const para of String(str ?? '').split('\n')) {
       let row = '';
@@ -294,8 +308,12 @@
   }
   // The card fonts load on first use; measuring before they arrive gave widths for the fallback font, and the text
   // then grew past its card once the real one loaded. Everything waits for them once (never more than 1.5 s).
-  let fontsOk = null;
-  const fontsReady = () => (fontsOk ??= Promise.race([Promise.all([`500 13px ${MONO}`, `700 11px ${MONO}`, `800 16px ${DOTO}`].map((f) => document.fonts?.load(f))), sleep(1500)]).catch(() => {}));
+  const fontsOk = new Map();
+  const fontsReady = () => {
+    const id = R.fonts?.id ?? 'martian';
+    if (!fontsOk.has(id)) fontsOk.set(id, Promise.race([Promise.all([`500 13px ${MONO}`, `700 11px ${MONO}`, `800 16px ${DOTO}`].map((f) => document.fonts?.load(outputFont(f)))), sleep(1500)]).catch(() => {}));
+    return fontsOk.get(id);
+  };
   function wrapped(c, rows, x, y, lh, font, color, u) {
     const total = rows.reduce((s, r) => s + r.length + 1, 0);
     let left = reduced() ? total : Math.floor(total * clamp(u, 0, 1));
@@ -601,8 +619,9 @@
   // (the sidecar hears each one). Regression: eight cards at once left no room, and the last was drawn over the first.
   // A drawing that goes by itself (the tour, the setup showcase) keeps all of its cards.
   const MAX_CARDS = 4;
+  const workspaceHolds = (m) => R.workspace?.holdsPart(m.part) === true;
   function roomFor(w, h, part) {
-    const old = () => [...new Set(marks.filter((q) => q.alive && q.card && !q.local && !q.pinned && !q.leaving && q.part !== part && !drawnBy.has(q.part)).sort((a, b) => a.born - b.born).map((q) => q.part))];
+    const old = () => [...new Set(marks.filter((q) => q.alive && q.card && !q.local && !q.pinned && !q.leaving && q.part !== part && !drawnBy.has(q.part) && !workspaceHolds(q)).sort((a, b) => a.born - b.born).map((q) => q.part))];
     const shut = (id) => { R.ink.send?.({ type: 'ink_closed', part: id }); fadeOut(partMarks(id), 0.25); };
     if (!drawnBy.has(part)) for (const id of old().slice(0, -(MAX_CARDS - 1))) shut(id);
     for (;;) {
@@ -632,7 +651,7 @@
     const S0 = scr();
     let k, x, y;
     if (deep) {
-      const before = [...new Set(marks.filter((q) => q.alive && q.card && !q.local && !q.leaving && q.part !== m.part).map((q) => q.part))];
+      const before = [...new Set(marks.filter((q) => q.alive && q.card && !q.local && !q.leaving && q.part !== m.part && !workspaceHolds(q)).map((q) => q.part))];
       for (const id of before) { R.ink.send?.({ type: 'ink_closed', part: id }); fadeOut(partMarks(id), 0.35); }
       const SW = S0[2] - S0[0], SH = S0[3] - S0[1] - 80;
       k = Math.max(1, Math.min((SW * 0.86) / w, (SH * 0.94) / h, 2.6));
@@ -643,7 +662,7 @@
       [x, y] = roomFor(Math.round(w * k), Math.round(h * k), m.part);
     }
     const bar = o.bar === false ? 0 : 26;
-    const c = add({ z: 2, part: m.part, card: true, kind: m.kind, cw: 0, ch: 0, p: 0, done: 0, w, h, ox: x, oy: y, k, deep, sy: 0, scrollMax: Math.max(0, full - h), color: tone(m.tone), live: o.live, box: () => [x - 4, y - 4, w + 8, h + 14],
+    const c = add({ z: 2, part: m.part, card: true, kind: m.kind, title: o.title, cw: 0, ch: 0, p: 0, done: 0, w, h, ox: x, oy: y, k, deep, sy: 0, scrollMax: Math.max(0, full - h), color: tone(m.tone), live: o.live, dispose: o.dispose, box: () => [x - 4, y - 4, w + 8, h + 14],
       draw(b, l, t) {
         if (this.cw < 4) return;
         chrome(b, x, y, this.cw, this.ch, { edge: o.edge ? colorOf(this, this.color) : ACC });
@@ -679,11 +698,17 @@
           b.fillStyle = ACC; b.fillRect(x + w - 7, ty, 2, th);
         }
         // resize grip: three pixel steps in the bottom right corner
-        if (this.p >= 1 && !this.full) { b.fillStyle = this.hoverGrip ? HOT : rgba(ACC, 0.45); for (let k = 0; k < 3; k++) for (let j = 0; j <= k; j++) b.fillRect(x + w - 6 - j * 4, y + h - 14 + k * 4, 2, 2); }
+        if (this.p >= 1 && !this.full) {
+          b.strokeStyle = this.hoverGrip || sizing?.m === this ? HOT : rgba(ACC, 0.65);
+          b.lineWidth = 1.5;
+          b.beginPath();
+          for (const len of [5, 10, 15]) { b.moveTo(x + w - 5 - len, y + h - 5); b.lineTo(x + w - 5, y + h - 5 - len); }
+          b.stroke();
+        }
       },
       hits() {
         const out = bar ? [{ rect: [x + w - 28, y + 2, 26, 22], kind: 'close', part: m.part }, { rect: [x + w - 54, y + 2, 22, 22], kind: 'full', part: m.part }, { rect: [x + w - 82, y + 2, 24, 22], kind: 'pin', part: m.part }, { rect: [x + w - 106, y + 2, 22, 22], kind: 'save', part: m.part, title: o.title || m.kind }, { rect: [x, y, w - 108, bar], kind: 'drag', part: m.part }] : [{ rect: [x, y, w, Math.min(h, 24)], kind: 'drag', part: m.part }];
-        if (!this.full) out.unshift({ rect: [x + w - 18, y + h - 18, 18, 18], kind: 'resize', part: m.part });
+        if (this.p >= 1 && !this.full) out.unshift({ rect: [x + w - 24, y + h - 24, 24, 24], kind: 'resize', part: m.part });
         // Links scrolled out of view can't be clicked.
         const more = (this.more?.() ?? []).filter((q) => q.rect[1] >= y + bar && q.rect[1] + q.rect[3] <= y + h);
         return [...more, ...out, { rect: [x, y, w, h], kind: 'card', part: m.part }];
@@ -713,7 +738,7 @@
   // A row of sources: favicon (or a dot) and name, each opening its link.
   function sourcesRow(c, list, x, y, w, t) {
     let cx = x; const hits = [];
-    c.font = `500 10px ${MONO}`; c.fillStyle = DIM; c.fillText('SOURCES', cx, y); cx += textW('SOURCES', c.font) + 12;
+    c.font = outputFont(`500 10px ${MONO}`); c.fillStyle = DIM; c.fillText('SOURCES', cx, y); cx += textW('SOURCES', c.font) + 12;
     for (const s of list) {
       const nw = textW(s.name, SMALL) + 26;
       if (cx + nw > x + w) break;
@@ -823,7 +848,7 @@
               const ly = y + q.ly[j];
               b.strokeStyle = rgba(col, 0.5); b.lineWidth = 1.5; curve(b, x + BX + BW, by, x + LX, ly);
               b.fillStyle = rgba(col, 0.9); b.fillRect(x + LX, ly - 2, 4, 4);
-              L.rows.forEach((r, k2) => { b.font = SMALL; b.fillStyle = TEXT; b.textAlign = 'left'; b.fillText(r, x + LX + 10, ly - L.h / 2 + 15 + k2 * 14); });
+              L.rows.forEach((r, k2) => { b.font = outputFont(SMALL); b.fillStyle = TEXT; b.textAlign = 'left'; b.fillText(r, x + LX + 10, ly - L.h / 2 + 15 + k2 * 14); });
             });
             b.globalAlpha /= q.op;
           }
@@ -831,6 +856,7 @@
         });
         if (moving || grow < 1) touch(0.15);
       }, { title: 'mind map', live: () => moving });
+      c.workspaceMap = { title: m.title || 'Mind map', branches: m.branches ?? [] };
       c.more = () => hits.map((q) => ({ ...q, part: m.part }));
       c.pick = (id) => {
         if (id === 'root') { const all = open.size < B.filter((q) => q.leaves.length).length; open.clear(); if (all) B.forEach((q, i) => q.leaves.length && open.add(i)); }
@@ -902,7 +928,7 @@
           if (i >= S.items.length) { S.born[i] = now(); S.done[i] = false; S.ver[i] = 0; sfx('pip'); } else if (it !== S.items[i]) S.ver[i]++;
         });
         S.items = items.slice(); S.done.length = items.length;
-        L = lay(L.w);
+        L = inFont(c.font, () => lay(L.w));
         c.__ol = {}; c.__at = {};
         c.grow(L.h);
       });
@@ -1017,7 +1043,7 @@
         const O = this.__off;
         pen(b, l, this, O.axes, ax, MID, { key: 'ax', w: 2.4 });
         if (ax >= 1) {
-          b.font = `400 10px ${MONO}`; b.fillStyle = DIM;
+          b.font = outputFont(`400 10px ${MONO}`); b.fillStyle = DIM;
           for (let k = 0; k <= 4; k++) { const v = xr[0] + ((xr[1] - xr[0]) * k) / 4, v2 = yr[0] + ((yr[1] - yr[0]) * k) / 4; b.textAlign = 'center'; b.fillText(fmt(v), x + sx(v), y + gy0 + gh + 16); b.textAlign = 'right'; b.fillText(fmt(v2), x + gx0 - 8, y + sy(v2) + 3); }
           b.textAlign = 'left';
         }
@@ -1069,14 +1095,84 @@
     },
     molecule: (m) => drawMolecule(m),
     async model(m) {
-      const w = 320, h = 26 + 236, view3d = R.ink3d?.create(m.parts, w - 24, 210);
-      await card(m, w, h, function (b, l, t, x, y, age) {
-        if (!view3d) { typed(b, '3D isn’t available here', x + w / 2, y + 100, SMALL, DIM, 1, { anchor: 'middle' }); return; }
-        const u = clamp(age / 0.8, 0, 1), f = view3d.frame(reduced() ? 0 : t);
-        for (let i = 0; i < f.lv.length; i++) { const v = f.lv[i]; if (!v) continue; const gx = i % f.gw, gy = (i / f.gw) | 0; if ((B4[(gy % 4) * 4 + (gx % 4)] + 0.5) / 16 > u * 1.05) continue; b.fillStyle = LED[v]; b.fillRect(x + 12 + gx * 3, y + 6 + gy * 3, 3, 3); }
-        // Labels follow their parts as it turns; one that would land on another this frame waits its turn.
-        if (u >= 1) { const took = []; for (const lab of f.labels) { const lx = x + 12 + lab.x, ly = y + 6 + lab.y, r = [lx - 2, ly - 14, textW(lab.text, `600 10px ${MONO}`) + 10, 16]; if (took.some((q) => overlap(q, r) > 0)) continue; took.push(r); b.fillStyle = ACC; b.fillRect(lx - 1.5, ly - 1.5, 3, 3); typed(b, lab.text, lx + 6, ly - 4, `600 10px ${MONO}`, TEXT, 1, { rim: 3 }); } }
-      }, { title: m.title || m.label || 'model', live: () => !!view3d && !reduced() });
+      const engine = m.preset === 'four_stroke_engine' ? globalThis.JarvisEngine3D : null;
+      const w = engine ? 410 : 320, vw = w - 24, vh = engine ? 252 : 210;
+      const view3d = R.ink3d?.create(engine?.parts ?? m.parts, vw, vh, engine);
+      let held = reduced() || !view3d ? 0 : null, offset = 0, hits = [];
+      const time = (age) => held ?? Math.max(0, age + offset);
+      const title = m.title || m.label || (engine ? 'Four-stroke engine' : 'model');
+      const c = await card(m, w, 26 + vh + (engine ? 132 : 70), function (b, l, t, x, y, age) {
+        const clock = engine ? time(age) : reduced() ? 0 : age;
+        const reveal = reduced() ? 1 : clamp(age / 0.7, 0, 1);
+        const f = !R.workspace?.isOpen && view3d?.frame(clock, (this.k ?? 1) * DPR);
+        if (f) {
+          R.ink3d.paintFrame(b, f, x + 12, y + 8, vw, vh, reveal);
+          if (reveal >= 1) drawModelLabels(b, f.labels, x + 12, y + 8, vw, vh, !!engine);
+        } else {
+          typed(b, '3D isn’t available here', x + w / 2, y + 100, SMALL, DIM, 1, { anchor: 'middle' });
+        }
+        const top = y + vh + 10;
+        hits = [];
+        const controls = [];
+        if (engine) {
+          const { stage } = engine.cycle(clock), { name, text } = engine.STROKES[stage];
+          typed(b, `Stroke ${stage + 1} of 4 · ${name}`, x + 16, top + 16, BODY, HOT, 1);
+          wrapped(b, wrapRows(text, w - 32, SMALL), x + 16, top + 35, 14, SMALL, TEXT, 1);
+          if (f) controls.push([16, 72, 'play', held === null ? 'Pause' : 'Play']);
+          controls.push([98, 88, 'next', 'Next stroke']);
+        }
+        if (f) {
+          controls.push([engine ? 194 : 16, engine ? 94 : 108, 'reset-view', 'Reset view']);
+          if (R.gestureControl) {
+            controls.push([engine ? 296 : 134, 104, 'gestures', R.gestureControl.runningFor(m.part) ? 'Gestures on' : 'Gestures off']);
+          }
+          typed(b, 'Drag to rotate · Shift-drag to pan', x + 16, top + (engine ? 103 : 40), `400 10px ${MONO}`, DIM, 1);
+          typed(b, 'Scroll or pinch to zoom', x + 16, top + (engine ? 116 : 53), `400 10px ${MONO}`, DIM, 1);
+        }
+        for (const [left, width, id, label] of controls) {
+          const rect = [x + left, top + (engine ? 61 : 3), width, 24];
+          chip(b, ...rect, label, 1, { hover: this.hoverId === id });
+          hits.push({ kind: 'pick', id, rect, part: m.part });
+        }
+      }, { title, live: () => !R.workspace?.isOpen && !!view3d?.available && (engine ? held === null : !reduced()), dispose: () => view3d?.dispose() });
+      if (view3d) {
+        c.modelView = view3d;
+        c.workspaceFrame = (dpi) => {
+          const age = Math.max(0, now() - c.done);
+          return view3d.frame(engine ? time(age) : reduced() ? 0 : age, dpi);
+        };
+        c.workspaceModel = { width: vw, height: vh, engine };
+        c.modelRect = () => [c.ox + 12, c.oy + 26 - c.sy + 8, vw, vh];
+        c.modelInput = document.createElement('div');
+        c.modelInput.className = 'ink-model-input';
+        c.modelInput.setAttribute('aria-hidden', 'true');
+        Object.assign(c.modelInput.style, { position: 'fixed', touchAction: 'none', userSelect: 'none', cursor: 'grab' });
+        document.body.append(c.modelInput);
+        const dispose = c.dispose;
+        c.dispose = () => {
+          if (gesture?.m === c) finishPointer();
+          if (trackpad?.m === c) trackpad = null;
+          c.modelInput.remove();
+          dispose();
+        };
+        placeModelInput(c);
+      }
+      c.more = () => {
+        const area = modelHitRect(c);
+        return area ? [...hits, { kind: 'model', rect: area, part: m.part }] : hits;
+      };
+      c.pick = (id) => {
+        const age = Math.max(0, now() - c.done);
+        if (id === 'gestures') R.gestureControl?.toggle(m.part);
+        else if (id === 'reset-view') view3d?.camera.reset();
+        else if (id === 'next') {
+          const next = (engine.cycle(time(age)).stage + 1) % engine.STROKES.length;
+          held = (next + 0.45) * engine.STROKE_SECONDS;
+        } else if (held === null) held = time(age);
+        else { offset = held - age; held = null; }
+        touch();
+      };
+      touch(0.2);
       sfx('scan');
     },
     table: (m) => drawTable(m),
@@ -1089,6 +1185,23 @@
     ticket: (m) => drawTicket(m),
     medal: (m) => drawMedal(m),
   };
+
+  function drawModelLabels(b, labels, x, y, w, h, cutaway) {
+    const font = `600 10px ${MONO}`, taken = [];
+    for (const label of labels) {
+      if (label.x < 0 || label.x > w || label.y < 0 || label.y > h) continue;
+      const lx = x + label.x, ly = y + label.y, tw = textW(label.text, font);
+      const left = cutaway && ['Intake valve', 'Piston'].includes(label.text);
+      const tx = clamp(left ? lx - tw - 24 : lx + 18, x + 2, x + w - tw - 2);
+      const ty = clamp(ly - 4, y + 12, y + h - 4), box = [tx - 2, ty - 11, tw + 4, 15];
+      if (taken.some((q) => overlap(q, box) > 0)) continue;
+      taken.push(box);
+      b.strokeStyle = rgba(ACC, 0.65); b.lineWidth = 1;
+      b.beginPath(); b.moveTo(lx, ly); b.lineTo(left ? tx + tw + 3 : tx - 3, ty - 3); b.stroke();
+      b.fillStyle = ACC; b.fillRect(lx - 1, ly - 1, 2, 2);
+      typed(b, label.text, tx, ty, font, TEXT, 1, { rim: 3 });
+    }
+  }
 
   // ---------------------------------------------------------------- molecules: a 2D layout from the parsed SMILES
   // Ring templates (each small ring wants to be a regular polygon) plus springs on bonds and 120° angles, and a push
@@ -1528,8 +1641,8 @@
   function paintTex(c, q, x, y, color, frame) {
     c.save(); c.fillStyle = color; c.strokeStyle = color; c.lineWidth = 1.5; c.lineJoin = 'round'; c.lineCap = 'round'; c.textAlign = 'left';
     for (const o of q.ops) {
-      if (o.t === 't') { c.font = o.font; c.textBaseline = 'alphabetic'; c.fillText(o.s, x + o.x, y + o.y); }
-      else if (o.t === 'g') { c.save(); c.translate(x + o.x, y + o.y); c.scale(1, o.ky); c.font = o.font; c.textBaseline = 'middle'; c.fillText(o.s, 0, 0); c.restore(); }
+      if (o.t === 't') { c.font = outputFont(o.font); c.textBaseline = 'alphabetic'; c.fillText(o.s, x + o.x, y + o.y); }
+      else if (o.t === 'g') { c.save(); c.translate(x + o.x, y + o.y); c.scale(1, o.ky); c.font = outputFont(o.font); c.textBaseline = 'middle'; c.fillText(o.s, 0, 0); c.restore(); }
       else if (o.t === 'l') { c.beginPath(); o.pts.forEach(([px, py], i) => (i ? c.lineTo(x + o.x + px, y + o.y + py) : c.moveTo(x + o.x + px, y + o.y + py))); c.stroke(); }
       else if (o.t === 'r') { c.save(); c.strokeStyle = frame; c.strokeRect(Math.round(x + o.x) + 0.5, Math.round(y + o.y) + 0.5, Math.round(o.w), Math.round(o.h)); c.restore(); }
     }
@@ -1911,7 +2024,17 @@
       touch();
     }
   }
-  const fadeOut = async (ms, sec = 0.35) => { ms.forEach((m) => (m.leaving = true)); syncClearAll(); await tween(sec, (u) => ms.forEach((m) => (m.alpha = Math.min(m.alpha, 1 - u)))); ms.forEach((m) => (m.alive = false)); touch(); syncClearAll(); };
+  const fadeOut = async (ms, sec = 0.35) => {
+    for (const m of ms) {
+      m.leaving = true;
+      if (m.modelView) R.gestureControl?.stopFor(m.part);
+    }
+    syncClearAll();
+    await tween(sec, (u) => ms.forEach((m) => (m.alpha = Math.min(m.alpha, 1 - u))));
+    ms.forEach((m) => (m.alive = false));
+    touch();
+    syncClearAll();
+  };
   // Clear all: once two or more cards are open, one chip at the bottom clears the whole drawing (no closing them one
   // by one). It sits just above where the caption shows.
   let clearAll = null;
@@ -1951,10 +2074,21 @@
   // ---------------------------------------------------------------- speech: the caption at the bottom
   const cap = document.createElement('div');
   cap.setAttribute('role', 'status'); cap.setAttribute('aria-live', 'polite');
-  Object.assign(cap.style, { position: 'fixed', left: '50%', bottom: '18px', transform: 'translateX(-50%)', maxWidth: 'min(720px, 80vw)', padding: '8px 16px', font: `500 13px ${MONO}`, color: TEXT, background: GLASS, border: `1.5px solid ${ACC}`, boxShadow: `0 0 12px ${rgba(ACC, 0.45)}`, borderRadius: '2px', opacity: '0', transition: 'opacity .2s', pointerEvents: 'none', textAlign: 'center', zIndex: '5' });
+  Object.assign(cap.style, { position: 'fixed', left: '50%', bottom: '18px', transform: 'translateX(-50%)', maxWidth: 'min(720px, 80vw)', padding: '8px 16px', font: `500 13px var(--output-font, ${MONO})`, color: TEXT, background: GLASS, border: `1.5px solid ${ACC}`, boxShadow: `0 0 12px ${rgba(ACC, 0.45)}`, borderRadius: '2px', opacity: '0', transition: 'opacity .2s', pointerEvents: 'none', textAlign: 'center', zIndex: '5' });
   const mountCap = () => document.body.appendChild(cap);
   if (document.body) mountCap(); else document.addEventListener('DOMContentLoaded', mountCap);
-  const caption = { show(text) { cap.style.bottom = `${(R.safe?.bottom ?? 0) + 18}px`; cap.textContent = text; cap.style.opacity = text ? '1' : '0'; }, hide() { cap.style.opacity = '0'; } };
+  const caption = {
+    show(text) {
+      cap.style.bottom = `${(R.safe?.bottom ?? 0) + 18}px`;
+      cap.textContent = text;
+      cap.style.opacity = text ? '1' : '0';
+      R.workspace?.caption(text);
+    },
+    hide() {
+      cap.style.opacity = '0';
+      R.workspace?.caption('');
+    },
+  };
 
   // ---------------------------------------------------------------- pacing: each line on the voice clock
   // Spoken lines: the marks are released across the line from when its audio starts (voice-out.js learns how many
@@ -2003,6 +2137,7 @@
       try { made.push(await runMark(m, ctx)); } catch (err) { console.error('ink mark', m.kind, err); }
       // Stopped while it was being made (a card waits for fonts or a photo first): it appeared after the clear, so it goes.
       if (gen !== G.gen) { if (m.part) fadeOut(marks.filter((q) => q.alive && q.part === m.part), 0.2); return; }
+      if (m.kind === 'model' || m.kind === 'mindmap') R.workspace?.updateCards();
     }
     upcoming = [];
     await until_(t0 + dur, gen);
@@ -2075,7 +2210,7 @@
   const drawnBy = new Map(); // part → drawing id, for drawings that fade by themselves
   const deepParts = new Set(); // parts of a deep explanation: big cards, one at a time
   function fadeLater(id, sec) {
-    const mine = () => marks.filter((m) => m.alive && drawnBy.get(m.part) === id);
+    const mine = () => marks.filter((m) => m.alive && drawnBy.get(m.part) === id && !workspaceHolds(m));
     const tick = () => {
       const ms = mine();
       if (!ms.length) return;
@@ -2174,10 +2309,10 @@
     } finally { b.restore(); l.restore(); }
   }
   function remRelayout() {
-    const c = REM.m, S = scr(), L = remLayout(c.x, c.y);
+    const c = REM.m, S = scr(), L = inFont(c.font, () => remLayout(c.x, c.y));
     // Grown taller than the room below it: up a little, then laid out again where it now sits.
     const y = clamp(c.y, S[1] + 4, Math.max(S[1] + 4, S[3] - L.h - 64));
-    if (y !== c.y) { c.y = y; Object.assign(c, remLayout(c.x, c.y)); } else Object.assign(c, L);
+    if (y !== c.y) { c.y = y; Object.assign(c, inFont(c.font, () => remLayout(c.x, c.y))); } else Object.assign(c, L);
     c.__ol = {};
     touch(1.2);
   }
@@ -2236,9 +2371,61 @@
   }
 
   // ---------------------------------------------------------------- hit areas: buttons, card close, card drag, links
-  let drag = null, hovered = null, sizing = null;
-  // Zoom limits for a card: never smaller than 60 %, never bigger than the screen.
-  const maxK = (m) => { const S = scr(); return Math.max(1, Math.min((S[2] - S[0] - 16) / (m.w + 8), (S[3] - S[1] - 16) / (m.h + 14))); };
+  let drag = null, hovered = null, sizing = null, gesture = null, trackpad = null;
+  const stageCanvas = document.getElementById('stage');
+  const inkSurface = (e) => e.target === stageCanvas || e.target === document.body ||
+    e.target === document.documentElement || e.target?.classList?.contains('ink-model-input');
+  function modelHitRect(m) {
+    if (!m.modelView?.available || m.p < 1 || m.leaving) return null;
+    const [x, y, w, h] = m.modelRect();
+    const top = Math.max(y, m.oy + 27), bottom = Math.min(y + h, m.oy + m.h - 3);
+    return bottom > top ? [x, top, w, bottom - top] : null;
+  }
+  function placeModelInput(m) {
+    const rect = modelHitRect(m), input = m.modelInput;
+    // Keep a captured element mounted and visible even when its card is fading out.
+    input.hidden = !rect && gesture?.m !== m;
+    if (!rect) return;
+    const box = xf(m, rect), signature = box.join('/');
+    if (signature === m.inputBox) return;
+    m.inputBox = signature;
+    const [left, top, width, height] = box.map((v) => `${v}px`);
+    Object.assign(input.style, { left, top, width, height });
+  }
+  const capture = (e) => { try { e.target.setPointerCapture?.(e.pointerId); } catch {} };
+  const consume = (e) => { e.preventDefault(); e.stopPropagation(); };
+  const centerOf = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const angleOf = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+  function zoomModel(m, factor, x, y) {
+    const [left, top, w, h] = xf(m, m.modelRect());
+    m.modelView.camera.zoomBy(factor, (x - left) / w - 0.5, (y - top) / h - 0.5);
+  }
+  function panModel(m, dx, dy) {
+    const [, , w, h] = xf(m, m.modelRect());
+    m.modelView.camera.pan(dx / w, dy / h);
+  }
+  function moveModel(e) {
+    const { m, points } = gesture;
+    const old = points.get(e.pointerId), pt = [e.clientX, e.clientY];
+    if (!old) return;
+    points.set(e.pointerId, pt);
+    if (points.size === 1) {
+      const dx = pt[0] - old[0], dy = pt[1] - old[1];
+      if (e.shiftKey) panModel(m, dx, dy);
+      else m.modelView.camera.orbit(dx / (m.k ?? 1) * 0.01, dy / (m.k ?? 1) * 0.01);
+    } else {
+      const other = [...points.entries()].find(([id]) => id !== e.pointerId)[1];
+      const before = centerOf(old, other), after = centerOf(pt, other);
+      const d0 = dist(old, other), d1 = dist(pt, other);
+      if (d0 > 4 && d1 > 4) {
+        zoomModel(m, d1 / d0, ...before);
+        const rotation = angleOf(pt, other) - angleOf(old, other);
+        m.modelView.camera.twist(-Math.atan2(Math.sin(rotation), Math.cos(rotation)));
+      }
+      panModel(m, after[0] - before[0], after[1] - before[1]);
+    }
+    touch(0.2);
+  }
   // Save as image: the card drawn again on its own, at twice the size, glow and all, as a PNG. It's copied to the
   // clipboard where the webview allows it, and always sent to the sidecar, which saves it to Downloads.
   function cardImage(m, scale = 2) {
@@ -2248,7 +2435,7 @@
     for (const c of [B, L]) c.setTransform(scale, 0, 0, scale, (pad - bx) * scale, (pad - by) * scale);
     const keep = { alpha: m.alpha, hover: m.hover, hoverSave: m.hoverSave, hoverClose: m.hoverClose, hoverFull: m.hoverFull, hoverGrip: m.hoverGrip, hoverPin: m.hoverPin };
     Object.assign(m, { alpha: 1, hover: false, hoverSave: false, hoverClose: false, hoverFull: false, hoverGrip: false, hoverPin: false });
-    try { m.draw(B, L, now()); } finally { Object.assign(m, keep); }
+    try { drawMark(m, B, L, now()); } finally { Object.assign(m, keep); }
     B.setTransform(1, 0, 0, 1, 0, 0);
     if (hasFilter) { B.globalAlpha = 0.75; B.filter = `blur(${4 * scale}px)`; B.drawImage(lit, 0, 0); B.filter = 'none'; B.globalAlpha = 1; }
     B.drawImage(lit, 0, 0);
@@ -2280,7 +2467,7 @@
     await tween(0.3, (u) => { const e = ease(u); m.k = from.k + (to.k - from.k) * e; m.dx = from.dx + (to.dx - from.dx) * e; m.dy = from.dy + (to.dy - from.dy) * e; });
   }
   const hitAt = (x, y) => {
-    for (const m of [...marks].sort((a, b) => b.z - a.z)) {
+    for (const m of [...marks].reverse().sort((a, b) => b.z - a.z)) {
       if (!m.alive || !m.hits || m.alpha < 0.5) continue;
       for (const h of m.hits()) { const r = xf(m, h.rect); if (inside(r, x, y)) return { ...h, m }; }
     }
@@ -2292,13 +2479,21 @@
     if (m) { m.hover = h.kind === 'button' || h.kind === 'link' || h.kind === 'clearall'; m.hoverClose = h.kind === 'close'; m.hoverFull = h.kind === 'full'; m.hoverSave = h.kind === 'save'; m.hoverPin = h.kind === 'pin'; m.hoverGrip = h.kind === 'resize'; m.hoverId = h.kind === 'tick' || h.kind === 'pick' ? h.id : null; m.setHover?.(h.kind === 'button'); }
     if (hovered !== m || m) touch(0.2);
     hovered = m;
-    document.documentElement.style.cursor = h && (h.kind === 'button' || h.kind === 'close' || h.kind === 'full' || h.kind === 'save' || h.kind === 'pin' || h.kind === 'link' || h.kind === 'clearall' || h.kind === 'tick' || h.kind === 'pick') ? 'pointer' : h?.kind === 'drag' ? 'grab' : h?.kind === 'resize' ? 'nwse-resize' : 'default';
+    document.documentElement.style.cursor = h && (h.kind === 'button' || h.kind === 'close' || h.kind === 'full' || h.kind === 'save' || h.kind === 'pin' || h.kind === 'link' || h.kind === 'clearall' || h.kind === 'tick' || h.kind === 'pick') ? 'pointer' : h?.kind === 'drag' || h?.kind === 'model' ? 'grab' : h?.kind === 'resize' ? 'nwse-resize' : 'default';
   };
-  const ours = (e) => !!hitAt(e.clientX, e.clientY) || !!drag || !!sizing;
   addEventListener('pointerdown', (e) => {
+    if (!inkSurface(e) || e.button !== 0 || drag || sizing) return;
     const h = hitAt(e.clientX, e.clientY);
     if (!h) return;
-    e.stopPropagation(); e.preventDefault();
+    if (gesture && (h.m !== gesture.m || h.kind !== 'model' || e.pointerType !== 'touch' || gesture.points.size !== 1)) return;
+    consume(e);
+    if (h.kind === 'model') {
+      gesture ??= { m: h.m, points: new Map() };
+      gesture.points.set(e.pointerId, [e.clientX, e.clientY]);
+      h.m.modelInput.style.cursor = 'grabbing';
+      capture(e);
+      return;
+    }
     if (h.kind === 'pin') { pinPart(h.part, !h.m.pinned); return; }
     if (h.kind === 'close') { sfx('tick'); if (!h.m.local) R.ink.send?.({ type: 'ink_closed', part: h.part }); fadeOut(partMarks(h.part)); }
     else if (h.kind === 'tick') { sfx(h.done ? 'tick' : 'pip'); REM.until = Math.max(REM.until, now() + 4); R.ink.send?.({ type: 'list_toggle', id: h.id }); }
@@ -2308,7 +2503,11 @@
     else if (h.kind === 'clearall') clearEverything();
     else if (h.kind === 'full') toggleFull(h.m);
     else if (h.kind === 'save') saveCard(h.m, h.title);
-    else if (h.kind === 'resize') { sizing = { m: h.m }; sfx('grab'); touch(); }
+    else if (h.kind === 'resize') {
+      sizing = { m: h.m, id: e.pointerId, x: e.clientX, y: e.clientY, k: h.m.k };
+      capture(e);
+      sfx('grab'); touch();
+    }
     // A full-screen card stays up when its body is clicked (there's nothing under it to be after).
     else if (h.kind === 'card' && h.m.full) return;
     // A click on a card's body: they're after what's under it, so the drawing goes, as it does when another window
@@ -2316,29 +2515,82 @@
     // and not the reminders card or a drawing that goes by itself, which still move by the body.
     else if (h.kind === 'card' && h.m.keep) return;
     else if (h.kind === 'card' && !h.m.local && !drawnBy.has(h.part)) clearDrawing();
-    else if (h.kind === 'drag' || h.kind === 'card') { drag = { part: h.part, x: e.clientX, y: e.clientY, ms: partMarks(h.part), start: partMarks(h.part).map((m) => [m.dx, m.dy]) }; sfx('grab'); touch(); }
+    else if (h.kind === 'drag' || h.kind === 'card') {
+      const ms = partMarks(h.part);
+      drag = { part: h.part, id: e.pointerId, x: e.clientX, y: e.clientY, ms, start: ms.map((m) => [m.dx, m.dy]) };
+      capture(e);
+      sfx('grab'); touch();
+    }
   }, true);
   addEventListener('pointermove', (e) => {
-    if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.ms.forEach((m, i) => { m.dx = drag.start[i][0] + dx; m.dy = drag.start[i][1] + dy; }); touch(0.2); return; }
-    // Resizing: the corner follows the pointer, keeping the card's shape (it zooms from its top left).
-    if (sizing) {
-      const m = sizing.m, left = m.ox + m.dx, top = m.oy + m.dy;
-      m.k = clamp(Math.max((e.clientX - left) / m.w, (e.clientY - top) / m.h), 0.6, maxK(m));
+    if (gesture?.points.has(e.pointerId)) { consume(e); moveModel(e); return; }
+    if (drag?.id === e.pointerId) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.ms.forEach((m, i) => { m.dx = drag.start[i][0] + dx; m.dy = drag.start[i][1] + dy; }); touch(0.2); return; }
+    if (sizing?.id === e.pointerId) {
+      // Drawn cards scale proportionally. Measure from the press so grabbing anywhere on the handle doesn't jump.
+      const { m, x, y, k } = sizing, left = m.ox + m.dx, top = m.oy + m.dy, B = scr();
+      const delta = ((e.clientX - x) * m.w + (e.clientY - y) * m.h) / (m.w ** 2 + m.h ** 2);
+      const fit = Math.min((B[2] - left - 8) / m.w, (B[3] - top - 8) / m.h);
+      m.k = clamp(k + delta, 0.6, Math.max(k, fit));
       touch(0.2); return;
     }
-    setHover(hitAt(e.clientX, e.clientY));
+    setHover(inkSurface(e) ? hitAt(e.clientX, e.clientY) : null);
   }, true);
-  addEventListener('pointerup', (e) => { if (drag || sizing) { drag = null; sizing = null; e.stopPropagation(); touch(0.2); } }, true);
+  function finishPointer(e) {
+    const id = e?.pointerId;
+    if (drag && (id == null || drag.id === id)) { drag = null; e?.stopPropagation(); }
+    if (sizing && (id == null || sizing.id === id)) { sizing = null; e?.stopPropagation(); }
+    if (gesture && (id == null || gesture.points.delete(id))) {
+      if (id == null || !gesture.points.size) { gesture.m.modelInput.style.cursor = 'grab'; gesture = null; }
+      e?.stopPropagation();
+    }
+    touch(0.2);
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) addEventListener(type, finishPointer, true);
+  addEventListener('blur', () => { finishPointer(); trackpad = null; });
   addEventListener('wheel', (e) => {
-    if (!ours(e)) return;
+    if (!inkSurface(e)) return;
+    const h = hitAt(e.clientX, e.clientY);
+    if (!h) return;
+    if (h.kind === 'model') {
+      consume(e);
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+      zoomModel(h.m, Math.exp(clamp(-e.deltaY * unit * (e.ctrlKey ? 0.009 : 0.002), -0.5, 0.5)), e.clientX, e.clientY);
+      touch(0.2);
+      return;
+    }
     e.stopPropagation();
     // Over a card too tall for the screen: scroll its insides.
-    const m = hitAt(e.clientX, e.clientY)?.m;
+    const m = h.m;
     if (m?.scrollMax > 0) { e.preventDefault(); m.sy = clamp(m.sy + e.deltaY, 0, m.scrollMax); touch(0.3); }
+  }, { capture: true, passive: false });
+  // WebKit exposes trackpad pinch and twist as gesture events. Chromium sends pinch as Ctrl+wheel.
+  addEventListener('gesturestart', (e) => {
+    if (gesture || !inkSurface(e)) return;
+    const h = hitAt(e.clientX, e.clientY);
+    if (h?.kind !== 'model') return;
+    consume(e);
+    trackpad = { m: h.m, scale: 1, rotation: 0 };
+  }, { capture: true, passive: false });
+  addEventListener('gesturechange', (e) => {
+    if (!trackpad?.m.alive) return;
+    consume(e);
+    const { m, scale, rotation } = trackpad;
+    if (e.scale > 0) { zoomModel(m, e.scale / scale, e.clientX, e.clientY); trackpad.scale = e.scale; }
+    if (Number.isFinite(e.rotation)) {
+      m.modelView.camera.twist(-(e.rotation - rotation) * Math.PI / 180);
+      trackpad.rotation = e.rotation;
+    }
+    touch(0.2);
+  }, { capture: true, passive: false });
+  addEventListener('gestureend', (e) => {
+    if (!trackpad) return;
+    consume(e);
+    trackpad = null;
   }, { capture: true, passive: false });
 
   // ---------------------------------------------------------------- the host's way in (host.js)
-  R.inkHit = (x, y) => !!drag || !!sizing || !!hitAt(x, y);
+  const gestureReady = (m) => m.alive && !!modelHitRect(m);
+  R.inkHit = (x, y) => !!drag || !!sizing || !!gesture || !!trackpad || !!hitAt(x, y);
   // Every clickable area as [x, y, w, h]: Linux hosts make these part of the window's click shape (host.js).
   R.inkRects = () => {
     const out = [];
@@ -2356,12 +2608,16 @@
     // { all: true } (Esc) takes too. parts: these go as well (a cancelled request's cards). stop: also ends what's playing.
     clear(e = {}) {
       if (e.stop || !e.screen) stop();
-      const gone = marks.filter((m) => m.alive && !m.pinned && (e.parts?.includes(m.part) || (e.screen ? m.screen : e.all || !m.local)));
+      const gone = marks.filter((m) => m.alive && !m.pinned &&
+        (e.parts?.includes(m.part) || (e.screen ? m.screen : e.all || (!m.local && !workspaceHolds(m)))));
       fadeOut(gone);
     },
     // Another window came to the front, or that window moved or closed: the drawing no longer sits on what it was
-    // about, so all of it fades (cards too).
-    stale() { stop(); fadeOut(marks.filter((m) => m.alive && !m.local && !m.pinned), 0.6); },
+    // about. The Workspace's current explanation stands on its own and keeps its place.
+    stale() {
+      stop();
+      fadeOut(marks.filter((m) => m.alive && !m.local && !m.pinned && (m.screen || !workspaceHolds(m))), 0.6);
+    },
     click(x, y) { G.wait?.click(x, y); },
     ptr(x, y) { G.ptr = [x, y]; G.wait?.ptr(x, y); },
     // The reminders list from the sidecar: { today, later, seconds, flash, toggle }. seconds > 0 opens or extends it;
@@ -2380,7 +2636,33 @@
     // A rect from the helpers (screen points) in this overlay's coordinates, for game mode (sidebar.js).
     toLocal: (r) => locRect(r),
     sidebarChanged: () => touch(0.5),
+    modelQualityChanged: () => touch(),
     // A drawn list's items after the user added or edited one (the sidecar sends them back).
     listItems(part, items) { if (Array.isArray(items)) lists.get(part)?.(items.map(String)); },
+    gestureChanged: () => touch(0.2),
+    workspaceCards: () => marks.filter((m) => m.alive && !m.leaving && m.p >= 1 && (m.workspaceFrame || m.workspaceMap)),
+    gestureTarget(part) {
+      const m = marks.filter((m) => (part == null || m.part === part) && gestureReady(m))
+        .reverse().sort((a, b) => b.z - a.z)[0];
+      if (!m) return null;
+      return {
+        part: m.part,
+        available: () => gestureReady(m),
+        bounds: () => {
+          const rect = modelHitRect(m);
+          return rect ? xf(m, rect) : null;
+        },
+        apply({ mode, dx, dy, zoom, twist = 0 }) {
+          const camera = m.modelView.camera;
+          if (mode === 'rotate') camera.orbit(dx * 7, dy * 6);
+          if (mode === 'pan') camera.pan(dx * 1.5, dy * 1.5);
+          if (mode === 'zoom') {
+            if (zoom !== 1) camera.zoomBy(zoom, 0, 0);
+            if (twist) camera.twist(-twist);
+          }
+          touch(0.2);
+        },
+      };
+    },
   };
 })();

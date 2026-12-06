@@ -28,6 +28,7 @@
       "../sidecar/dist/": "sidecar/"
     },
     "macOS": {
+      "infoPlist": "Info.plist",
       "minimumSystemVersion": "13.5"
     },
     "createUpdaterArtifacts": false,

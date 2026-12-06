@@ -390,9 +390,9 @@
       k.appear(entrance(), x, y);
     };
     const MAX_COLS = 38, MAX_LINES = 7, THINK_COLS = 28, THINK_LINES = 1, METER = 7;
-    // Bubble text: Martian Mono (0.7 em per letter), sized to the bubble's line grid.
+    // Keep the default grid; measure another font's cell so characters never overlap.
     const fontPx = (t) => Math.round(CH * t * 0.64 * 2) / 2;
-    const colW = (t) => fontPx(t) * 0.7 + 0.35;
+    const colW = (t) => (R.fonts && R.fonts.id !== 'martian' ? R.glass.textW('M', `700 ${fontPx(t)}px ${R.glass.MONO}`) : fontPx(t) * 0.7) + 0.35;
     const TEXT_INK = '#dcfff6', TEXT_ACCENT = '#78ffe2';
     const T = () => clamp(k.P * 0.42, 1.4, 2.4);
     const G = R.glass;
@@ -715,7 +715,8 @@
         let f = fonts.get(st);
         if (!f) {
           const w = st & (md?.BOLD ?? 0) ? 700 : base, it = st & (md?.ITAL ?? 0) ? 'italic ' : '';
-          f = `${it}${w} ${fpx}px "Martian Mono", "Jarvis Arabic", Menlo, ui-monospace, monospace`; fonts.set(st, f);
+          f = `${it}${w} ${fpx}px "Martian Mono", "Jarvis Arabic", Menlo, ui-monospace, monospace`;
+          fonts.set(st, f);
         }
         return f;
       };
@@ -754,7 +755,7 @@
           // Each new letter lands white, then settles to the text colour (code and links in the accent). It lands
           // in place: a little hop per letter made the line being read shake while it streamed in.
           const st = ph ? 0 : bb.sty?.[idx] ?? 0, f = fontFor(st);
-          if (f !== curFont) { tctx.font = f; curFont = f; }
+          if (f !== curFont) { tctx.font = R.fonts?.resolve(f) ?? f; curFont = f; }
           const age = ph ? 9 : now - (bb.at[idx] ?? 0), x = j * cw + (em ? cw * 0.15 : 0), y = cy;
           const marked = md && st & (md.CODE | md.LINK);
           tctx.fillStyle = age < 0.12 ? '#ffffff' : marked ? accent : ink;

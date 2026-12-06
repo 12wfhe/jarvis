@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 NODE_VERSION="v24.22.2"
 TRIPLE="${1:-$(rustc -vV | sed -n 's/^host: //p')}"
+#TRIPLE="${1:-$(/c/Users/Hikarihikari/.cargo/bin/rustc -vV | sed -n 's/^host: //p')}"
 case "$TRIPLE" in
   aarch64-apple-darwin) PKG="darwin-arm64"; EXT="tar.gz" ;;
   x86_64-apple-darwin) PKG="darwin-x64"; EXT="tar.gz" ;;

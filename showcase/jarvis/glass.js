@@ -7,6 +7,7 @@
   const ACC = '#78ffe2', HOT = '#e6fffa', MID = '#28c4b8', DEEP = '#0e5c60', EDGE = 'rgba(3,39,34,0.6)';
   const GLASS = 'rgba(6,22,24,0.94)', TEXT = '#dcfff6', DIM = '#8ab8b0', CORAL = '#ff8a7a', NOTE = '#e9a196';
   const MONO = '"Martian Mono", "Jarvis Arabic", ui-monospace, monospace';
+  const outputFont = (font) => R.fonts?.resolve(font) ?? font;
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const rgba = (h, a) => `rgba(${hex(h).join(',')},${a})`;
 
@@ -46,7 +47,7 @@
   }
 
   const meas = document.createElement('canvas').getContext('2d');
-  const textW = (s, font) => { meas.font = font; return meas.measureText(String(s ?? '')).width; };
+  const textW = (s, font) => { meas.font = outputFont(font); return meas.measureText(String(s ?? '')).width; };
   // Words typing themselves in; the last couple land white. Returns the full width.
   function typed(c, str, x, y, font, color, u = 1, o = {}) {
     str = String(str ?? '');
@@ -60,7 +61,7 @@
   }
   // Lines of at most w px (a word wider than a line is broken); past max rows the last one ends in an ellipsis.
   function wrapRows(str, w, font, max = Infinity) {
-    meas.font = font;
+    meas.font = outputFont(font);
     const fits = (t) => meas.measureText(t).width <= w, rows = [];
     for (const para of String(str ?? '').split('\n')) {
       let row = '';
@@ -119,7 +120,7 @@
       if (o.hover) { c.fillStyle = rgba(ACC, 0.16); c.fill(face); }
       c.strokeStyle = ACC; c.lineWidth = 1.5; c.stroke(face);
     }
-    c.font = CHIP_F; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = o.filled ? INK_DARK : TEXT;
+    c.font = outputFont(CHIP_F); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = o.filled ? INK_DARK : TEXT;
     c.fillText(String(label ?? ''), x + w / 2, y + h / 2 + 0.5);
     c.restore();
   }

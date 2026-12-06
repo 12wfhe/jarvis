@@ -50,6 +50,7 @@ Each provider's own privacy policy applies to what is sent to it.
 - **macOS:** speech is turned into text on your Mac by Apple's on-device recognizer. On Macs where on-device
   recognition isn't available, Apple's recognizer may use Apple's servers, under Apple's terms.
 - **Windows and Linux:** speech is turned into text on your computer (Parakeet).
+- **Gesture control.** Turn on Gesture control in the Workspace, use the Gestures button on a 3D card, or say the configured activation phrase while Jarvis is listening in Classic mode. The bundled MediaPipe model processes the webcam frames on this computer. Jarvis draws the tracked hand joints and never displays, saves, or uploads the webcam video. Turn gesture control off, say "Stop gesture control", press Esc, or close the view to release the webcam.
 - The microphone is used only while you hold the talk keys (or, on Linux with Wayland, from your talk shortcut
   until you press it again or pause).
 - **Wake word (macOS, off by default):** when you turn it on, the microphone stays open so Jarvis can hear
