@@ -641,6 +641,7 @@
     dropAutoListen();
     if (ask?.workspace) { finishAsk(null); return; }
     if (Jarvis.workspace?.closeSettings()) return;
+    if (Jarvis.workspace?.unfocusLayer?.()) return;
     if (Jarvis.gestureControl?.active?.()) { Jarvis.gestureControl.stop(); return; }
     const a = getAgent();
     if (!a || !up()) return;

@@ -40,7 +40,7 @@ import { createHandProjection } from './hand-projection.js';
     stopButton.addEventListener('click', stop);
     row.append(status, stopButton);
     const hint = document.createElement('div');
-    hint.textContent = 'Open palm to rotate. Pinch one hand to pan. Spread or twist two pinches to zoom or turn.';
+    hint.textContent = 'Open palm to rotate. Pinch one hand to pan. Spread two pinches around a detail to enlarge and zoom into it; bring them together to zoom out. Twist to turn.';
     Object.assign(hint.style, { marginTop: '6px', opacity: '0.85', lineHeight: '1.4' });
     panel.append(row, hint);
     const dock = R.workspace?.gestureDock();
@@ -73,7 +73,7 @@ import { createHandProjection } from './hand-projection.js';
   }
 
   async function start(part) {
-    const selected = R.workspace?.gestureTarget(part) ?? R.ink?.gestureTarget?.(part);
+    const selected = R.workspace?.isOpen ? R.workspace.gestureTarget(part) : R.ink?.gestureTarget?.(part);
     if (session && target?.part === selected?.part) return;
     stop();
     target = selected;
@@ -90,7 +90,7 @@ import { createHandProjection } from './hand-projection.js';
       stopButton.textContent = 'Close';
       return;
     }
-    // The tracker reads this video element directly. Only the landmark drawing is mounted.
+    // The tracker reads this video element directly. Only the translucent hand silhouette is mounted.
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;

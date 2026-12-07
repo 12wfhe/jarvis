@@ -1059,7 +1059,7 @@
   // ---------------------------------------------------------------- Second brain
   // A folder of their notes the chat works from (secondbrain.mjs): an existing one, its locations found by name and
   // any of them chosen by hand, or a new one made from a parent folder and a name. The sidecar checks every path
-  // (inside the home folder) and says what's there; folders are chosen in the system's dialog (pick_folder, main.rs).
+  // (including folders on another drive) and says what's there; folders are chosen in the system's dialog (pick_folder, main.rs).
   const SB_LOCS = [
     ['root', 'Root', 'Its rules (AGENTS.md); relative file paths start here'],
     ['raw', 'Raw evidence', 'Unedited proof: I read it, never change it', '_raw'],
@@ -1170,7 +1170,7 @@
           el('span', {}, 'Parent folder', el('small', { title: sb.parent, textContent: sb.parent || 'Where to make it' })),
           link('Choose folder…', sbParent, { k: 'sbparent', aria: 'Choose the folder to make the second brain in' })),
         el('div', { className: 'keyform' }, nameField)) : null,
-      group('Locations', 'Outside the root is fine while it is in your home folder.', null, SB_LOCS.map(([k, label, hint]) => sbRow(k, label, hint))),
+      group('Locations', 'Choose folders anywhere on this computer, including another drive. Locations outside the root are supported.', null, SB_LOCS.map(([k, label, hint]) => sbRow(k, label, hint))),
       foot(el('span', { className: 'links' },
         btn(create ? 'Create' : 'Save', save, { k: 'sbsave', kind: 'primary', disabled: !sb.form.root || SB_LOCS.some(([k]) => sb.status?.[k]?.status === 'bad') })), null),
     ];
@@ -1349,6 +1349,7 @@
     body.classList.add('opening');
     render(null, true);
   };
+  window.__panelNavigate = (page) => show(page);
   window.__panelShut = () => {
     disarm(); ui.key = null; unarmQuit();
     body.classList.remove('opening');

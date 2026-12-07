@@ -45,6 +45,7 @@ function start(home) {
     async hello() { const from = out.length; send({ type: 'ob_hello' }); return (await next((m) => m.type === 'onboard' && m.msg?.kind === 'state', 'state', from)).msg; },
     // Sends one ob_brain and resolves with the guide's answer (kind 'brain').
     async brain(m) { const from = out.length; send({ type: 'ob_brain', ...m }); return (await next((x) => x.type === 'onboard' && x.msg?.kind === 'brain', 'brain reply', from)).msg; },
+    async graph(seq) { const from = out.length; send({ type: 'secondbrain', op: 'graph', seq }); return (await next((x) => x.type === 'panel' && x.msg?.kind === 'wiki_graph' && x.msg.seq === seq, 'wiki graph', from)).msg.graph; },
     async stop() { child.stdin.end(); child.kill(); await new Promise((r) => (child.exitCode != null ? r() : child.once('exit', r))); },
   };
 }
@@ -74,6 +75,13 @@ try {
     for (const f of ['AGENTS.md', '_context/index.md', '_context/source-map.md', 'projects/index.md']) assert.ok(fs.statSync(path.join(dir, f)).isFile(), `${f} is made`);
     const c = await saved(s, (x) => x.secondBrain?.root === dir, 'secondBrain.root is saved');
     assert.equal(c.secondBrain.context, path.join(dir, '_context'));
+    fs.writeFileSync(path.join(dir, '_context', 'first.md'), '# First\n[[Second]]');
+    fs.writeFileSync(path.join(dir, '_context', 'second.md'), '# Second\n');
+    const graph = await s.graph(42);
+    assert.equal(graph.status, 'ready', 'the workspace can request a wiki graph without opening settings');
+    assert.ok(graph.links.some((l) => l.from === 'first.md' && l.to === 'second.md'), 'real note links travel over the sidecar protocol');
+    fs.unlinkSync(path.join(dir, '_context', 'first.md'));
+    fs.unlinkSync(path.join(dir, '_context', 'second.md'));
     assert.equal((await s.hello()).brain.root, dir, 'the guide now sees it as set');
 
     // Again (Back, then Continue): only what's missing is made, nothing is written over.
@@ -128,9 +136,10 @@ try {
     const before = (() => { try { return s.config().secondBrain ?? null; } catch { return null; } })(); // no settings.json yet is fine too
     assert.equal(before, null, 'Skip saves nothing');
     assert.ok(!fs.existsSync(path.join(home, 'Desktop', NAME)), 'and makes nothing');
-    const bad = await s.brain({ choice: 'existing', root: os.tmpdir() });
-    assert.equal(bad.ok, false, 'a folder outside the home folder is refused');
-    assert.match(bad.error, /inside your home folder/);
+    const external = tmp(); homes.push(external);
+    const outside = await s.brain({ choice: 'existing', root: external });
+    assert.equal(outside.ok, true, 'a folder outside the home folder is accepted');
+    await saved(s, (x) => x.secondBrain?.root === external, 'the external root is saved');
     const none = await s.brain({ choice: 'existing', root: '' });
     assert.equal(none.ok, false, 'no folder chosen is refused');
     const r = await s.brain({ choice: 'existing', root: notes });

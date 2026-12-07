@@ -34,9 +34,10 @@
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const mixHex = (a, b, k) => '#' + hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * k).toString(16).padStart(2, '0')).join('');
   const rgba = (h, a) => `rgba(${hex(h).join(',')},${a})`;
-  const sfx = (n) => R.sfx?.play(n);
+  const sfx = (n) => { if (!restoringWorkspace) R.sfx?.play(n); };
   const reducedMQ = matchMedia('(prefers-reduced-motion: reduce)');
-  const reduced = () => reducedMQ.matches;
+  let restoringWorkspace = false, markQueue = Promise.resolve();
+  const reduced = () => restoringWorkspace || reducedMQ.matches;
   const sleep = (ms) => new Promise((r) => setTimeout(r, reduced() ? Math.min(ms, 60) : ms));
   const frame = () => new Promise((r) => requestAnimationFrame(r));
   // Global screen points → this overlay's px.
@@ -146,11 +147,13 @@
   addEventListener('resize', () => { W = innerWidth; H = innerHeight; if (alloc) { allocate(); touch(); } });
 
   const marks = [];
+  const workspaceLit = document.createElement('canvas');
+  let historyPart = 0;
   let raf = 0, until = 0, lastU = null;
   // Something changed: draw for at least a little while (entrances, fades) and keep going while anything is live.
   function touch(sec = 0.7) { until = Math.max(until, now() + sec); if (!raf) raf = requestAnimationFrame(render); }
   function add(m) {
-    Object.assign(m, { p: m.p ?? 0, alpha: 1, dx: 0, dy: 0, born: now(), alive: true, z: m.z ?? 3, color: m.color ?? ACC, font: R.fonts?.id ?? 'martian' });
+    Object.assign(m, { p: m.p ?? 0, alpha: 1, dx: 0, dy: 0, born: now(), alive: true, z: m.z ?? 3, color: m.color ?? ACC, font: R.fonts?.id ?? 'martian', workspaceOnly: restoringWorkspace || !!R.workspace?.isOpen });
     marks.push(m); touch(); return m;
   }
   // A rect in a mark's own coordinates → on screen: moved by (dx, dy), and for a card zoomed by k from its top left
@@ -169,7 +172,7 @@
   // in a second pass after it: a circle or arrow never covers a label.
   function paint(C, t) {
     if (C[2] <= 0 || C[3] <= 0) return;
-    const order = [...marks].sort((a, b) => a.z - b.z).filter((m) => overlap(grow(markBox(m), 28), C) > 0), cut = order.findIndex((m) => m.z >= 6);
+    const order = [...marks].sort((a, b) => a.z - b.z).filter((m) => !m.workspaceOnly && overlap(grow(markBox(m), 28), C) > 0), cut = order.findIndex((m) => m.z >= 6);
     const passes = cut < 0 ? [order] : [order.slice(0, cut), order.slice(cut)];
     passes.forEach((group, i) => {
       for (const c of i ? [Lc] : [V, Lc]) { c.setTransform(DPR, 0, 0, DPR, 0, 0); c.clearRect(C[0], C[1], C[2], C[3]); }
@@ -201,13 +204,14 @@
       marks[i].dispose?.();
       marks.splice(i, 1);
     }
-    if (!marks.length) { if (alloc) freeCanvas(); return; }
-    if (!alloc) allocate();
-    const full = t < until || !!drag || !!sizing || !lastU, live = full ? [] : marks.filter((m) => m.live?.(t));
     for (const m of marks) if (m.modelInput) placeModelInput(m);
+    const visible = marks.filter((m) => !m.workspaceOnly);
+    if (!visible.length) { if (alloc) freeCanvas(); return; }
+    if (!alloc) allocate();
+    const full = t < until || !!drag || !!sizing || !lastU, live = full ? [] : visible.filter((m) => m.live?.(t));
     if (full) {
       let U = null;
-      for (const m of marks) U = union(U, grow(markBox(m), 28));
+      for (const m of visible) U = union(U, grow(markBox(m), 28));
       U = clampR(U);
       paint(lastU ? clampR(union(U, lastU)) : U, t);
       lastU = U;
@@ -323,7 +327,7 @@
 
   // ---------------------------------------------------------------- the cursor: the real Sidekick in cursor form
   const agent = () => R.tiles?.find((t) => t.creature?.agent)?.creature?.agent ?? null;
-  const penApi = () => agent()?.pen ?? null;
+  const penApi = () => restoringWorkspace || R.workspace?.isOpen ? null : agent()?.pen ?? null;
   const tipNow = () => penApi()?.held ? penApi().tip : [W * 0.8, H * 0.8];
   const take = async () => { try { await penApi()?.take(); } catch (e) { console.error('ink pen', e); } };
   const fly = (x, y) => penApi()?.move(x, y) ?? Promise.resolve();
@@ -714,6 +718,7 @@
         return [...more, ...out, { rect: [x, y, w, h], kind: 'card', part: m.part }];
       },
     });
+    c.bodyTop = bar + 1;
     // Taller insides (a list that got an item): the card grows, up to the screen's height and then it scrolls, and moves
     // up if it would run off the bottom.
     c.grow = (nh) => {
@@ -727,7 +732,7 @@
     await tween(0.45, (u) => { const e = ease(u); c.cw = w * e; c.ch = h * e; penApi()?.set?.(x + c.cw * k, y + c.ch * k); });
     c.p = 1; c.done = now(); touch(1.5); syncClearAll();
     if (m.card_size === 'full' && !c.full) await toggleFull(c);
-    if (m.tie?.rect) { const T = locRect(m.tie.rect), C = [x, y, w, h], tc = [T[0] + T[2] / 2, T[1] + T[3] / 2]; await arrow(m.part, edgeToward(T, [x + w / 2, y + h / 2], 6), edgeToward(C, tc, 6), { bend: -0.2, screen: false }); }
+    if (m.tie?.rect && !R.workspace?.isOpen) { const T = locRect(m.tie.rect), C = [x, y, w, h], tc = [T[0] + T[2] / 2, T[1] + T[3] / 2]; await arrow(m.part, edgeToward(T, [x + w / 2, y + h / 2], 6), edgeToward(C, tc, 6), { bend: -0.2, screen: false }); }
     return c;
   }
   const BODY = `400 13px ${MONO}`, SMALL = `400 11px ${MONO}`;
@@ -911,7 +916,7 @@
       c.more = () => hits.map((q) => ({ ...q, part: m.part }));
       c.keep = true;
       c.pick = (id) => {
-        const send = (o) => R.ink.send?.({ type: 'list_card', part: m.part, ...o });
+        const send = (o) => { if (!m.historyReplay) R.ink.send?.({ type: 'list_card', part: m.part, ...o }); };
         if (id === 'add') { S.down = now(); sfx('pip'); send({ op: 'add' }); return; }
         const i = Number(String(id).slice(1));
         if (!(i >= 0 && i < S.items.length)) return;
@@ -1951,7 +1956,7 @@
       } else if (picks[S.i] != null) {
         S.down = now(); S.at = now() + 0.12; sfx('pip');
         if (S.i < qs.length - 1) S.i++;
-        else { S.done = true; if (score() === qs.length) sfx('hype'); R.ink.send?.({ type: 'quiz_done', part: m.part, picks: qs.map((_, i) => picks[i] ?? -1) }); }
+        else { S.done = true; if (score() === qs.length) sfx('hype'); if (!m.historyReplay) R.ink.send?.({ type: 'quiz_done', part: m.part, picks: qs.map((_, i) => picks[i] ?? -1) }); }
       }
       touch(1.5);
     };
@@ -2002,6 +2007,24 @@
   // ---------------------------------------------------------------- edits on what's drawn (part ids p1, p2 …)
   const partMarks = (id) => marks.filter((m) => m.alive && m.part === id);
   const partBox = (ms) => ms.reduce((u, m) => union(u, markBox(m)), null);
+  function workspaceDrawing(parts) {
+    const members = marks.filter((m) => m.alive && parts.includes(m.part));
+    if (!members.length) return null;
+    return {
+      part: parts[0], workspaceMarks: members,
+      get alive() { return members.some((m) => m.alive && !m.leaving); },
+      set alive(on) { for (const m of members) m.alive = on; },
+      get leaving() { return members.every((m) => m.leaving); },
+    };
+  }
+  function workspacePoint(view, x, y) {
+    if (!view) return null;
+    const { bx, by, bw, bh, k, cx, cy, angle } = view;
+    const dx = x - cx, dy = y - cy, c = Math.cos(angle), s = Math.sin(angle);
+    const px = (dx * c + dy * s) / k + bx + bw / 2;
+    const py = (-dx * s + dy * c) / k + by + bh / 2;
+    return inside([bx, by, bw, bh], px, py) ? [px, py] : null;
+  }
   async function edit(e) {
     if (e.do === 'clear') { sfx('dematerialize'); const live = marks.filter((m) => m.alive && (m.part || m.card) && !m.local); await tween(0.35, (u) => live.forEach((m) => (m.alpha = 1 - u))); live.forEach((m) => (m.alive = false)); return; }
     const ms = partMarks(e.part);
@@ -2081,7 +2104,7 @@
     show(text) {
       cap.style.bottom = `${(R.safe?.bottom ?? 0) + 18}px`;
       cap.textContent = text;
-      cap.style.opacity = text ? '1' : '0';
+      cap.style.opacity = text && !R.workspace?.isOpen ? '1' : '0';
       R.workspace?.caption(text);
     },
     hide() {
@@ -2105,7 +2128,15 @@
   const G = { gen: 0, q: [], playing: false, held: false, wait: null, ptr: null, idle: [] };
   const PEN_FREE = new Set(['sfx', 'copy', 'open', 'handoff']);
   const onScreen = (r) => !!r && r[0] + r[2] > 0 && r[1] + r[3] > 0 && r[0] < W && r[1] < H;
-  async function runMark(m, ctx) {
+  function runMark(m, ctx, restore = false) {
+    const task = markQueue.then(async () => {
+      restoringWorkspace = restore;
+      try { return await makeMark(m, ctx); } finally { restoringWorkspace = false; }
+    });
+    markQueue = task.catch(() => {});
+    return task;
+  }
+  async function makeMark(m, ctx) {
     const f = SCREEN_MARKS[m.kind] ?? ACTIONS_DRAW[m.kind] ?? CARDS_DRAW[m.kind];
     if (!f) return null;
     await fontsReady();
@@ -2113,7 +2144,8 @@
     // Not on this overlay's screen (the shell moved the overlay to the first marked thing's screen): skipped, rather
     // than the cursor flying off the edge to draw where nobody sees it.
     if (SCREEN_MARKS[m.kind] && m.at && !onScreen(rectOf(m))) { console.warn('ink: off this screen', m.kind); return null; }
-    return f(m, ctx);
+    const result = await f(m, ctx);
+    return result ?? marks.findLast((q) => q.alive && q.part === m.part && q.card) ?? null;
   }
   async function runBeat(b, e, clock, gen) {
     const voiced = b.voiced && clock.T != null, chars = String(b.caption ?? '').length;
@@ -2134,12 +2166,21 @@
       // Its own place stops counting as upcoming: its name goes right beside it.
       const own = m.at?.rect ? grow(rectOf(m), 4) : null;
       if (own) upcoming = upcoming.filter((r) => r.join() !== own.join());
-      try { made.push(await runMark(m, ctx)); } catch (err) { console.error('ink mark', m.kind, err); }
+      try {
+        const card = await runMark(m, ctx);
+        made.push(card);
+        if (card?.card && gen === G.gen) R.workspace?.record(m, card, b.caption, e.id);
+      } catch (err) { console.error('ink mark', m.kind, err); }
       // Stopped while it was being made (a card waits for fonts or a photo first): it appeared after the clear, so it goes.
       if (gen !== G.gen) { if (m.part) fadeOut(marks.filter((q) => q.alive && q.part === m.part), 0.2); return; }
-      if (m.kind === 'model' || m.kind === 'mindmap') R.workspace?.updateCards();
+      R.workspace?.updateCards();
     }
     upcoming = [];
+    const primitives = b.marks.filter((m) => SCREEN_MARKS[m.kind]);
+    if (primitives.length && !b.marks.some((m) => CARDS_DRAW[m.kind])) {
+      const drawing = workspaceDrawing(primitives.map((m) => m.part));
+      if (drawing) R.workspace?.record({ kind: 'drawing', part: primitives[0].part, marks: primitives }, drawing, b.caption, e.id);
+    }
     await until_(t0 + dur, gen);
     if (gen !== G.gen || !b.wait) return;
     const result = await waitFor(b, made, gen);
@@ -2165,6 +2206,7 @@
       const timer = setTimeout(() => done('timeout'), (b.wait === 'click' ? 125 : 65) * 1000);
       const tick = setInterval(() => { if (gen !== G.gen) done('skipped'); }, 200);
       G.wait = {
+        part: m.part,
         click: (x, y) => { if (b.wait === 'click' && inside(rect, x, y)) done('clicked'); },
         ptr: (x, y) => { if (b.wait !== 'hover') return; if (inside(rect, x, y)) { hoverAt ||= now(); if (now() - hoverAt > 0.5) done('hovered'); } else hoverAt = 0; },
       };
@@ -2384,7 +2426,7 @@
   function placeModelInput(m) {
     const rect = modelHitRect(m), input = m.modelInput;
     // Keep a captured element mounted and visible even when its card is fading out.
-    input.hidden = !rect && gesture?.m !== m;
+    input.hidden = m.workspaceOnly || R.workspace?.isOpen || (!rect && gesture?.m !== m);
     if (!rect) return;
     const box = xf(m, rect), signature = box.join('/');
     if (signature === m.inputBox) return;
@@ -2468,7 +2510,7 @@
   }
   const hitAt = (x, y) => {
     for (const m of [...marks].reverse().sort((a, b) => b.z - a.z)) {
-      if (!m.alive || !m.hits || m.alpha < 0.5) continue;
+      if (!m.alive || m.workspaceOnly || !m.hits || m.alpha < 0.5) continue;
       for (const h of m.hits()) { const r = xf(m, h.rect); if (inside(r, x, y)) return { ...h, m }; }
     }
     return null;
@@ -2595,7 +2637,7 @@
   R.inkRects = () => {
     const out = [];
     for (const m of marks) {
-      if (!m.alive || !m.hits || m.alpha < 0.5) continue;
+      if (!m.alive || m.workspaceOnly || !m.hits || m.alpha < 0.5) continue;
       for (const h of m.hits()) out.push(xf(m, h.rect));
     }
     return out;
@@ -2603,7 +2645,11 @@
   R.ink = {
     send: null, invoke: null,
     // A segment of a drawing from the sidecar: { id, seg, beats, edits, last, win, busy }.
-    play(e) { G.q.push(e); pump(); },
+    play(e) {
+      // Explanations always open in the Workspace, regardless of which card kind the model chose.
+      if (e.beats?.some((b) => b.marks.some((m) => CARDS_DRAW[m.kind] || SCREEN_MARKS[m.kind]))) R.workspace?.open();
+      G.q.push(e); pump();
+    },
     // { screen: true } clears the screen marks (cards stay); otherwise everything but the reminders card, which
     // { all: true } (Esc) takes too. parts: these go as well (a cancelled request's cards). stop: also ends what's playing.
     clear(e = {}) {
@@ -2625,10 +2671,10 @@
     reminders,
     get reminding() { return remOpen(); },
     // Pinned cards stay put on purpose: they don't count, so Esc still sends Jarvis away with one up.
-    get busy() { return G.playing || marks.some((m) => m.alive && !m.pinned); },
+    get busy() { return G.playing || marks.some((m) => m.alive && !m.pinned && !m.workspaceOnly); },
     get playing() { return G.playing; },
     // Marks still on the real screen (frames, loops, arrows, labels): unlike cards they have no close button.
-    get loose() { return marks.some((m) => m.alive && m.screen && !m.leaving); },
+    get loose() { return marks.some((m) => m.alive && m.screen && !m.leaving && !m.workspaceOnly); },
     // Resolves once nothing is being drawn (at once if nothing is).
     whenIdle: () => (G.playing || G.q.length ? new Promise((r) => G.idle.push(r)) : Promise.resolve()),
     // Where a card w × h would go now (the web answer card uses it, so it lines up with the drawn ones): [x, y, w, h].
@@ -2640,7 +2686,80 @@
     // A drawn list's items after the user added or edited one (the sidecar sends them back).
     listItems(part, items) { if (Array.isArray(items)) lists.get(part)?.(items.map(String)); },
     gestureChanged: () => touch(0.2),
-    workspaceCards: () => marks.filter((m) => m.alive && !m.leaving && m.p >= 1 && (m.workspaceFrame || m.workspaceMap)),
+    workspaceCards: () => marks.filter((m) => m.alive && !m.leaving && m.p >= 1 && m.card && !m.local),
+    async restoreWorkspace(source) {
+      // Reconstruct only a card. No speech, app actions, waits or sidecar acknowledgements are replayed.
+      if (!CARDS_DRAW[source?.kind] && source?.kind !== 'drawing') return null;
+      do { await R.ink.whenIdle(); } while (G.playing || G.q.length);
+      const part = `history-${++historyPart}`;
+      if (source.kind === 'drawing') {
+        const parts = [];
+        for (const [i, mark] of (source.marks ?? []).entries()) {
+          if (!SCREEN_MARKS[mark.kind]) continue;
+          const m = { ...structuredClone(mark), part: `${part}-${i}` };
+          parts.push(m.part);
+          await runMark(m, { num: 0 }, true);
+        }
+        return workspaceDrawing(parts);
+      }
+      const m = { ...structuredClone(source), part, tie: undefined, card_size: undefined, historyReplay: true };
+      await runMark(m, { num: 0 }, true);
+      return marks.findLast((q) => q.alive && q.part === part && q.card) ?? null;
+    },
+    paintWorkspace(context, m, width, height, { x = 0, y = 0, zoom = 1, angle = 0 } = {}) {
+      if (!m?.alive || m.leaving || m.p < 1) return null;
+      const members = m.workspaceMarks?.filter((q) => q.alive && !q.leaving);
+      const top = m.bodyTop ?? 27;
+      const [bx, by, bw, bh] = members ? grow(partBox(members), 16) : [m.ox + 2, m.oy + top, m.w - 4, m.h - top - 3];
+      const k = Math.min((width - 32) / bw, (height - 32) / bh) * zoom;
+      if (!(k > 0)) return null;
+      const dpi = Math.min(2, devicePixelRatio || 1);
+      const pixelWidth = Math.round(width * dpi), pixelHeight = Math.round(height * dpi);
+      if (workspaceLit.width !== pixelWidth || workspaceLit.height !== pixelHeight) {
+        workspaceLit.width = pixelWidth; workspaceLit.height = pixelHeight;
+      }
+      const glow = workspaceLit.getContext('2d');
+      glow.clearRect(0, 0, pixelWidth, pixelHeight);
+      for (const c of [context, glow]) {
+        c.save(); c.setTransform(dpi, 0, 0, dpi, 0, 0);
+        c.translate(width / 2 + x, height / 2 + y); c.rotate(angle); c.scale(k, k);
+        c.translate(-bx - bw / 2, -by - bh / 2);
+        c.beginPath(); c.rect(bx, by, bw, bh); c.clip();
+      }
+      try {
+        for (const mark of members ? members.sort((a, b) => a.z - b.z) : [m]) {
+          for (const c of [context, glow]) {
+            c.save();
+            if (members) {
+              c.translate(mark.dx, mark.dy);
+              if ((mark.k ?? 1) !== 1) { c.translate(mark.ox, mark.oy); c.scale(mark.k, mark.k); c.translate(-mark.ox, -mark.oy); }
+            }
+          }
+          try { drawMark(mark, context, glow, now()); } finally { context.restore(); glow.restore(); }
+        }
+      } finally { context.restore(); glow.restore(); }
+      context.save(); context.setTransform(1, 0, 0, 1, 0, 0);
+      context.drawImage(workspaceLit, 0, 0); context.restore();
+      return { bx, by, bw, bh, k, cx: width / 2 + x, cy: height / 2 + y, angle };
+    },
+    workspacePick(m, view, x, y) {
+      if (!view || !m?.alive || m.leaving) return;
+      const point = workspacePoint(view, x, y);
+      if (!point) return;
+      const [px, py] = point;
+      if (m.workspaceMarks) {
+        if (m.workspaceMarks.some((q) => q.part === G.wait?.part)) G.wait.click(px, py);
+        return;
+      }
+      const h = m.hits?.().find((h) => ['pick', 'link'].includes(h.kind) && inside(h.rect, px, py));
+      if (h?.kind === 'pick') { m.pick?.(h.id); touch(1); }
+      if (h?.kind === 'link') R.ink.send?.({ type: 'open_link', url: h.url });
+    },
+    workspaceHover(m, view, x, y) {
+      if (!m?.workspaceMarks?.some((q) => q.part === G.wait?.part)) return;
+      const point = workspacePoint(view, x, y);
+      G.wait?.ptr(...(point ?? [-Infinity, -Infinity]));
+    },
     gestureTarget(part) {
       const m = marks.filter((m) => (part == null || m.part === part) && gestureReady(m))
         .reverse().sort((a, b) => b.z - a.z)[0];

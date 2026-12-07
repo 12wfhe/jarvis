@@ -48,6 +48,8 @@ for (const [ask, card] of [['How something works or happens', /a model with movi
   assert.match(show.slice(at, at + 260), card, `${ask}: names its card`);
 }
 assert.match(show, /draw it without being asked/, 'explaining draws by itself');
+assert.match(show, /inside the fullscreen Workspace/, 'all explanations belong in the interface');
+assert.match(show, /Previous results can be reopened from History in the left sidebar, filtered by Text, Diagrams or 3D simulations/, 'the model knows where saved results and history filters live');
 assert.match(show, /Don't draw for a quick fact[^.]*, an opinion or advice, small talk, a yes or no, anything they asked for in one line or one sentence, or when they say not to: those are just said\./, 'what stays plain speech');
 // Regression: the voice style said explanations are "spoken, not put on screen", which argued against drawing them.
 assert.ok(!/an explanation, advice\) is spoken, not put on screen/.test(side), 'the voice style no longer keeps explanations off the screen');

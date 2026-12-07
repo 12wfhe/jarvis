@@ -71,6 +71,42 @@ cases('write', (p) => checkWrite(p, HOME), [
 ]);
 assert.equal(checkWrite('~/notes.txt', HOME, { exists: true }).level, ASK, 'overwriting an existing file asks first');
 
+// Selecting an external Second Brain grants writes to those folders, not the surrounding drive.
+{
+  const root = '/Volumes/Notes/Brain', opts = { writeRoots: [root] };
+  assert.equal(checkWrite(`${root}/_context/new.md`, HOME).level, BLOCK, 'external writes need a selected root');
+  assert.equal(checkWrite(`${root}/_context/new.md`, HOME, opts).level, SAFE, 'new notes in a selected external root');
+  assert.equal(checkWrite(`${root}/_context/old.md`, HOME, { ...opts, exists: true }).level, ASK, 'external overwrites still ask');
+  assert.equal(checkWrite('E:/Knowledge/Brain/_context/new.md', 'C:/Users/ken', { writeRoots: ['E:/Knowledge/Brain'] }).level, SAFE, 'a selected folder on another Windows drive');
+  assert.equal(checkWrite('E:/Knowledge/Other/new.md', 'C:/Users/ken', { writeRoots: ['E:/Knowledge/Brain'] }).level, BLOCK, 'other folders on that drive are not selected');
+  for (const p of [`${root}Else/new.md`, `${root}/../Other/new.md`, '/Volumes/Other/new.md']) {
+    assert.equal(checkWrite(p, HOME, opts).level, BLOCK, `not a selected location: ${p}`);
+  }
+  for (const p of [`${root}/.env`, `${root}/.ssh/key`, `${root}/.bashrc`]) {
+    assert.equal(checkWrite(p, HOME, opts).level, BLOCK, `protected even in a selected root: ${p}`);
+  }
+  const ro = { ...opts, readOnly: [`${root}/_raw`] };
+  assert.equal(checkWrite(`${root}/_raw/new.md`, HOME, ro).level, BLOCK, 'external raw evidence stays read-only');
+  assert.equal(checkWrite('/Volumes/Other/new.md', HOME, { writeRoots: ['/'] }).level, BLOCK, 'a whole filesystem is not a selected folder');
+  assert.equal(checkWrite('Z:/Other/new.md', HOME, { writeRoots: ['Z:/'] }).level, BLOCK, 'a whole drive is not a selected folder');
+  const command = (cmd, extra = {}) => classifyCommand(cmd, HOME, { ...ro, exists: () => false, cwd: root, ...extra });
+  assert.equal(command('echo note > _context/new.md').level, SAFE, 'redirects follow the external working folder');
+  assert.equal(command('echo note > _raw/new.md').level, BLOCK, 'redirects cannot change raw evidence');
+  assert.equal(command('echo note > ../Other/new.md').level, BLOCK, 'redirects cannot leave selected locations');
+  assert.equal(command('mkdir _context/new').level, SAFE, 'folders can be made in the selected external root');
+}
+{
+  const temp = fs.realpathSync(fs.mkdtempSync(nodePath.join(os.tmpdir(), 'jarvis-write-roots-')));
+  try {
+    const root = nodePath.join(temp, 'Brain'), home = nodePath.join(temp, 'home');
+    fs.mkdirSync(root); fs.mkdirSync(home);
+    fs.symlinkSync(nodePath.parse(temp).root, nodePath.join(root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+    const escape = nodePath.join(root, 'escape', 'JarvisUnselectedFolder', 'new.md');
+    assert.equal(checkWrite(escape, home, { writeRoots: [root] }).level, BLOCK, 'links inside a selected root do not authorize unrelated folders');
+  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+}
+console.log('safety (selected second brain folders) tests: passed');
+
 cases('open', (t) => checkOpen(t, HOME), [
   ['https://skool.com', SAFE], ['http://example.com', SAFE], ['mailto:me@x.com', SAFE], ['Safari', SAFE], ['Final Cut Pro', SAFE],
   ['~/Documents', SAFE], ['~/Documents/report.pdf', SAFE], ['/Applications/Safari.app', SAFE],

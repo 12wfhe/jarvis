@@ -185,6 +185,7 @@
     const homePitch = engine ? 0.13 : 0.38;
     let yaw = null, pitch = homePitch, roll = 0, panX = 0, panY = 0, zoom = 1, revision = 0;
     const limit = (n, min, max) => Math.max(min, Math.min(n, max));
+    const panLimit = () => .46 + Math.max(0, zoom - 1) * .5;
     const takeControl = () => { yaw ??= homeYaw(lastT ?? 0); revision++; };
     const camera = {
       orbit(dx, dy) {
@@ -194,16 +195,16 @@
       },
       pan(dx, dy) {
         takeControl();
-        panX = limit(panX + dx, -0.46, 0.46);
-        panY = limit(panY + dy, -0.46, 0.46);
+        panX = limit(panX + dx, -panLimit(), panLimit());
+        panY = limit(panY + dy, -panLimit(), panLimit());
       },
       zoomBy(factor, x, y) {
         takeControl();
-        const next = limit(zoom * factor, 0.55, 3.8), ratio = next / zoom;
-        // Keep the spot under the cursor or the midpoint of the pinch in place.
-        panX = limit(x + (panX - x) * ratio, -0.46, 0.46);
-        panY = limit(y + (panY - y) * ratio, -0.46, 0.46);
+        const next = limit(zoom * factor, 0.55, 6), ratio = next / zoom;
         zoom = next;
+        // Keep the spot under the cursor or the midpoint of the pinch in place.
+        panX = limit(x + (panX - x) * ratio, -panLimit(), panLimit());
+        panY = limit(y + (panY - y) * ratio, -panLimit(), panLimit());
       },
       twist(angle) { takeControl(); roll = (roll + angle) % TAU; },
       reset() { yaw = null; pitch = homePitch; roll = panX = panY = 0; zoom = 1; revision++; },

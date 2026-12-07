@@ -50,7 +50,10 @@ export function handMotion(landmarks, previous, aspect = 1, elapsed = 50) {
     ? Math.atan2(pinches[1].y - pinches[0].y, (pinches[1].x - pinches[0].x) * aspect) : 0;
   const next = { mode, span, angle, hands: hands.map(({ x, y, moving, pinching, pinchFrames }) =>
     ({ x, y, moving, pinching, pinchFrames })) };
-  const result = { next, mode, dx: 0, dy: 0, zoom: 1, twist: 0 };
+  const anchorHands = mode === 'zoom' ? pinches : hand ? [hand] : [];
+  const anchor = anchorHands.length ? { x: anchorHands.reduce((sum, h) => sum + h.x, 0) / anchorHands.length,
+    y: anchorHands.reduce((sum, h) => sum + h.y, 0) / anchorHands.length } : { x: .5, y: .5 };
+  const result = { next, mode, dx: 0, dy: 0, zoom: 1, twist: 0, anchor, aspect };
   if (mode !== previous?.mode) return result;
   if (mode === 'zoom' && pinches.every((h) => h.old?.pinching) && span > 0.08 && previous.span > 0.08) {
     if (Math.abs(span - previous.span) > 0.003) result.zoom = clamp(span / previous.span, 0.9, 1.11);

@@ -128,17 +128,24 @@ export function inReadOnly(p, home, readOnly = []) {
 
 /** write_file. Existing files need a yes; secrets, startup files and system folders never. `own`: a folder that is
  *  the writer's own (an agent's folder), where overwriting needs no yes; only where the path really leads counts.
- *  `readOnly`: folders nothing may be written in (see inReadOnly). */
-export function checkWrite(p, home, { exists = false, own = null, readOnly = [] } = {}) {
+ *  `readOnly`: folders nothing may be written in (see inReadOnly).
+ *  `writeRoots`: specific folders selected by the user, including a second brain outside home. */
+export function checkWrite(p, home, { exists = false, own = null, readOnly = [], writeRoots = [] } = {}) {
   home = slash(home);
   const abs = norm(p, home), r = rel(abs, home), all = bothOf(abs);
   if (inReadOnly(abs, home, readOnly)) return { ...verdict(BLOCK, READ_ONLY_REASON), path: abs };
   if (all.some((a) => [...SECRET, ...NO_WRITE].some((re) => re.test(rel(a, home)) || re.test(a)))) {
     return { ...verdict(BLOCK, `${p} is a protected file (keys, settings, startup scripts or an app), so I won't write to it.`), path: abs };
   }
-  const realHome = realOf(home), inside = (a) => [home, realHome].some((h) => a.startsWith(h + '/')) || /^\/(private\/)?tmp\//.test(a);
+  const roots = writeRoots.filter(Boolean).flatMap((d) => {
+    const root = norm(d, home);
+    return root === '/' || /^[a-z]:$/i.test(root) ? [] : [root, realOf(root)];
+  });
+  const compare = (p) => process.platform === 'win32' ? p.toLowerCase() : p;
+  const selected = (a) => roots.some((root) => compare(a) === compare(root) || compare(a).startsWith(compare(root) + '/'));
+  const realHome = realOf(home), inside = (a) => [home, realHome].some((h) => a.startsWith(h + '/')) || /^\/(private\/)?tmp\//.test(a) || selected(a);
   if (!all.every(inside)) {
-    return { ...verdict(BLOCK, `I only write files inside your home folder, not ${p}.`), path: abs };
+    return { ...verdict(BLOCK, `I only write files inside your home folder or your selected Second Brain folders, not ${p}.`), path: abs };
   }
   if (exists && own) {
     const o = norm(own, home), ro = realOf(o), within = (a) => [o, ro].some((d) => a === d || a.startsWith(d + '/'));
@@ -320,7 +327,7 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   if (pipeIn && SHELLS.has(name)) return verdict(BLOCK, `piping into \`${name}\` runs code that hasn't been checked (like a downloaded script).`);
   if (SHELLS.has(name) && /(^|\s)-(c|e)\b/.test(joined) && !READ_ONLY_SUB[name]?.test(joined)) {
     const inner = joined.replace(/^.*?-(c|e)\s+/, '');
-    const v = classifyCommand(inner, home, { cwd, own: opts.own, readOnly: opts.readOnly });
+    const v = classifyCommand(inner, home, { cwd, own: opts.own, readOnly: opts.readOnly, writeRoots: opts.writeRoots });
     return v.level === SAFE ? verdict(ASK) : v;
   }
   if (['eval', 'source', '.'].includes(name)) return verdict(ASK);
@@ -371,7 +378,7 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   // Making folders is like write_file making a new file: fine where writing is, a yes elsewhere, never where it's blocked.
   if (name === 'mkdir') {
     for (const a of pathArgs.filter((x) => !x.startsWith('-'))) {
-      const w = checkWrite(a, home, { own: opts.own, readOnly: opts.readOnly });
+      const w = checkWrite(a, home, { own: opts.own, readOnly: opts.readOnly, writeRoots: opts.writeRoots });
       if (w.level === BLOCK) return w.path.startsWith(slash(home) + '/') || /^\/(private\/)?tmp\//.test(w.path) ? verdict(BLOCK, w.reason) : verdict(ASK, w.reason);
     }
     return verdict(SAFE);
@@ -423,7 +430,7 @@ function unrollLoop(s) {
 }
 
 /** `cwd`: the folder the command starts in (default home); `own`: the runner's own folder (see checkWrite). */
-export function classifyCommand(cmd, home, { exists, cwd: start = null, own = null, readOnly = [] } = {}) {
+export function classifyCommand(cmd, home, { exists, cwd: start = null, own = null, readOnly = [], writeRoots = [] } = {}) {
   home = slash(home);
   const s0 = String(cmd ?? '').trim();
   const s = unrollLoop(s0) ?? s0;
@@ -436,7 +443,7 @@ export function classifyCommand(cmd, home, { exists, cwd: start = null, own = nu
   // The folder each part runs in, so relative paths after a cd are checked where they really point. null: unknown.
   let cwd = start ? norm(start, home) : home;
   for (const p of parts) {
-    let v = checkSimple(p.text, p.pipeIn, home, cwd ?? home, { own, readOnly });
+    let v = checkSimple(p.text, p.pipeIn, home, cwd ?? home, { own, readOnly, writeRoots });
     // Where it runs can't be told (cd into a wildcard or a variable): with read-only folders, nothing that changes.
     if (cwd == null && readOnly?.length && v.level !== SAFE) return verdict(BLOCK, `${READ_ONLY_REASON} I can't tell which folder that runs in, so I won't change anything there.`);
     if (cwd == null && v.level === SAFE) v = verdict(ASK, "I can't tell which folder that runs in.");
@@ -444,7 +451,7 @@ export function classifyCommand(cmd, home, { exists, cwd: start = null, own = nu
     if (v.level !== BLOCK && v.level !== SAFE && cwd != null && inReadOnly(cwd, home, readOnly)) return verdict(BLOCK, READ_ONLY_REASON);
     for (const r of redirectTargets(p.text)) {
       const t = /^~/.test(r) || isAbs(slash(r)) ? r : path.join(cwd ?? home, slash(r));
-      const w = checkWrite(t, home, { exists: !exists || !!exists(norm(t, home)), own, readOnly });
+      const w = checkWrite(t, home, { exists: !exists || !!exists(norm(t, home)), own, readOnly, writeRoots });
       if (w.level === BLOCK) return verdict(BLOCK, w.reason);
       if ((w.level === ASK || cwd == null || /[$`*?{]/.test(r)) && v.level === SAFE) v = verdict(ASK, w.reason);
     }

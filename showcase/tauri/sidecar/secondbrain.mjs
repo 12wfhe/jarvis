@@ -8,12 +8,13 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { BLOCK, checkWrite } from './safety.mjs';
 
 export const RULES_MAX = 6000;
 const RULE_FILES = ['AGENTS.md', 'CLAUDE.md'];
 
-/** A typed folder path → { ok, dir } or { ok: false, why }. It has to be a folder that exists, inside the home folder
- *  (where it really leads, after links) and not the home folder itself. '' means off. */
+/** A typed folder path → { ok, dir } or { ok: false, why }. It has to be a folder that exists,
+ *  not the whole home folder or a filesystem root (where it really leads, after links). */
 export function checkSecondBrain(raw, home) {
   let d = String(raw ?? '').trim().replace(/^["']|["']$/g, '');
   if (!d) return { ok: false, why: 'empty' };
@@ -24,7 +25,7 @@ export function checkSecondBrain(raw, home) {
   try { if (!statSync(d).isDirectory()) return { ok: false, why: "That's a file, not a folder." }; real = realpathSync(d); } catch { return { ok: false, why: "I can't find that folder on this computer." }; }
   try { h = realpathSync(home); } catch { h = path.resolve(home); }
   if (real === h) return { ok: false, why: 'Pick the second brain folder itself, not your whole home folder.' };
-  if (!real.startsWith(h + path.sep)) return { ok: false, why: 'The second brain folder has to be inside your home folder.' };
+  if (real === path.parse(real).root) return { ok: false, why: 'Pick the second brain folder itself, not a whole drive or filesystem.' };
   return { ok: true, dir: d };
 }
 
@@ -84,8 +85,8 @@ function realOf(p) {
 const homeOf = (home) => { try { return realpathSync(home); } catch { return path.resolve(home); } };
 const inside = (p, dir) => p.startsWith(dir + path.sep);
 
-/** One location's typed path → { ok, dir } or { ok: false, why }. Any location: a full path inside the home folder
- *  (where it really leads), not the home folder itself and not a file. It needn't exist yet. '' means unset. */
+/** One location's typed path → { ok, dir } or { ok: false, why }. Any location: a full path,
+ *  not the whole home folder, a filesystem root or a file. It needn't exist yet. '' means unset. */
 export function checkLocation(raw, home) {
   const d = fullPath(raw, home);
   if (d === '') return { ok: false, why: 'empty' };
@@ -93,7 +94,7 @@ export function checkLocation(raw, home) {
   try { if (!statSync(d).isDirectory()) return { ok: false, why: "That's a file, not a folder." }; } catch {}
   const real = realOf(d), h = homeOf(home);
   if (real === h) return { ok: false, why: 'Pick a folder in it, not your whole home folder.' };
-  if (!inside(real, h)) return { ok: false, why: 'It has to be inside your home folder.' };
+  if (real === path.parse(real).root) return { ok: false, why: 'Pick a folder on the drive, not a whole drive or filesystem.' };
   return { ok: true, dir: d };
 }
 
@@ -129,7 +130,7 @@ export function migrateBrain(saved) {
   return out.root ? out : null;
 }
 
-/** The locations in use: the saved ones (each still inside the home folder), and for each one left unset, the one
+/** The locations in use: the saved ones, and for each one left unset, the one
  *  found in root now; plus skills (<agents>/skills). null when off or root is gone. */
 export function resolveBrain(saved, home) {
   const s = migrateBrain(saved);
@@ -142,7 +143,7 @@ export function resolveBrain(saved, home) {
 
 /** The page's check of what's typed: for each location { path, status, why?, warn? }. status: 'found' (a folder that's
  *  there), 'missing', 'will create' (create: it'll be made), 'unset' or 'bad' (why says what's wrong). warn: a
- *  subfolder outside root (allowed while it's inside the home folder). found: what root holds by the usual names. */
+ *  subfolder outside root (allowed). found: what root holds by the usual names. */
 export function checkForm(form = {}, home, { create = false } = {}) {
   const root = fullPath(form.root, home) || '';
   const out = {}, found = create ? {} : detectLocations(root);
@@ -154,7 +155,7 @@ export function checkForm(form = {}, home, { create = false } = {}) {
     let there = false;
     try { there = statSync(c.dir).isDirectory(); } catch {}
     out[k] = { path: c.dir, status: there ? 'found' : create ? 'will create' : 'missing' };
-    if (k !== 'root' && root && !inside(c.dir, root) && c.dir !== root) out[k].warn = "Outside the root folder. That's fine while it's in your home folder.";
+    if (k !== 'root' && root && !inside(c.dir, root) && c.dir !== root) out[k].warn = "Outside the root folder. Jarvis will use this location as chosen.";
   }
   if (!create && out.root.status === 'found' && root) { const r = checkSecondBrain(root, home); if (!r.ok) out.root = { path: root, status: 'bad', why: r.why }; }
   return { status: out, found };
@@ -216,6 +217,11 @@ export function createBrain(locations, home) {
     if (!c.ok) return { ok: false, why: `${LOC[k].label}: ${c.why}` };
     l[k] = c.dir;
   }
+  const writeRoots = Object.values(l).filter(Boolean), files = starters(l);
+  for (const p of [...writeRoots, ...files.map(([f]) => f)]) {
+    const verdict = checkWrite(p, home, { writeRoots });
+    if (verdict.level === BLOCK) return { ok: false, why: verdict.reason };
+  }
   const made = [], kept = [];
   try {
     for (const k of KEYS) {
@@ -227,7 +233,7 @@ export function createBrain(locations, home) {
     }
     // Their rules in a CLAUDE.md stay the ones in use: no AGENTS.md is added beside it (rulesOf reads AGENTS.md first).
     const ownRules = finder(l.root)('CLAUDE.md', false);
-    for (const [f, text] of starters(l)) {
+    for (const [f, text] of files) {
       if (ownRules && f === path.join(l.root, 'AGENTS.md')) { kept.push(ownRules); continue; }
       try { writeFileSync(f, text, { flag: 'wx' }); made.push(f); } catch (e) { if (e.code === 'EEXIST') kept.push(f); else throw e; }
     }

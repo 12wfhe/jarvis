@@ -22,6 +22,9 @@ fs.mkdirSync(path.join(brain, '_raw'));
 fs.writeFileSync(path.join(brain, '_context', 'index.md'), '# Index');
 fs.writeFileSync(path.join(brain, '_context', 'source-map.md'), '# Sources');
 fs.writeFileSync(path.join(HOME, 'note.txt'), 'x');
+const external = path.join(TMP, 'ExternalBrain');
+fs.mkdirSync(path.join(external, '_context'), { recursive: true });
+fs.mkdirSync(path.join(external, '_raw'));
 
 // ---------- the typed path ----------
 assert.equal(B.checkSecondBrain('', HOME).why, 'empty');
@@ -32,10 +35,11 @@ assert.equal(B.checkSecondBrain('SecondBrain', HOME).ok, false, 'a relative path
 assert.equal(B.checkSecondBrain('~/Nope', HOME).ok, false, 'a missing folder is refused');
 assert.match(B.checkSecondBrain('~/note.txt', HOME).why, /file, not a folder/);
 assert.match(B.checkSecondBrain('~', HOME).why, /not your whole home folder/);
-assert.match(B.checkSecondBrain(TMP, HOME).why, /inside your home folder/, 'outside home is refused');
+assert.deepEqual(B.checkSecondBrain(external, HOME), { ok: true, dir: external }, 'a root outside home is accepted');
+assert.equal(B.checkSecondBrain(path.parse(TMP).root, HOME).ok, false, 'a whole drive is not a second brain');
 if (process.platform !== 'win32') {
-  fs.symlinkSync(TMP, path.join(HOME, 'out'));
-  assert.equal(B.checkSecondBrain('~/out', HOME).ok, false, 'a link that leads out of home is refused');
+  fs.symlinkSync(external, path.join(HOME, 'out'));
+  assert.equal(B.checkSecondBrain('~/out', HOME).ok, true, 'a chosen link to an external brain is accepted');
 }
 
 // ---------- the prompt's part ----------
@@ -226,7 +230,8 @@ fs.mkdirSync(path.join(notes, '_raw')); fs.mkdirSync(path.join(notes, '_research
 use = B.resolveBrain(custom, HOME);
 assert.equal(use.research, path.join(notes, '_research'), 'found at the next look');
 assert.equal(use.raw, evidence, "one chosen by hand isn't replaced by what's found");
-assert.equal(B.resolveBrain({ ...custom, raw: TMP }, HOME).raw, path.join(notes, '_raw'), 'a saved one outside home is not used');
+assert.equal(B.resolveBrain({ ...custom, raw: external }, HOME).raw, external, 'a custom location outside home is used');
+assert.equal(B.resolveBrain({ root: external }, HOME).context, path.join(external, '_context'), 'external roots keep automatic folder detection');
 // The prompt lists the locations in use.
 block = B.secondBrainBlock(use);
 assert.ok(block.includes(`- ${evidence}/: raw evidence`), 'the custom raw folder, with its role');
@@ -252,22 +257,22 @@ current = null;
 assert.ok(!K.listSkills().some((s) => s.slug === 'deploy'), 'off: gone');
 K.setExtraSkillsDir('');
 
-// ---------- every location inside the home folder ----------
+// ---------- locations inside or outside the home folder ----------
 assert.deepEqual(B.checkLocation('~/Somewhere/New', HOME), { ok: true, dir: path.join(HOME, 'Somewhere', 'New') }, "needn't exist yet");
-assert.match(B.checkLocation(TMP, HOME).why, /inside your home folder/);
-assert.match(B.checkLocation(path.join(TMP, 'x'), HOME).why, /inside your home folder/, 'a new one outside home too');
+assert.deepEqual(B.checkLocation(external, HOME), { ok: true, dir: external });
+assert.deepEqual(B.checkLocation(path.join(TMP, 'x'), HOME), { ok: true, dir: path.join(TMP, 'x') }, 'a new location outside home is accepted');
 assert.match(B.checkLocation('~', HOME).why, /not your whole home folder/);
 assert.match(B.checkLocation('rel/path', HOME).why, /full path/);
 assert.match(B.checkLocation('~/note.txt', HOME).why, /file, not a folder/);
 assert.equal(B.checkLocation('', HOME).why, 'empty');
-if (process.platform !== 'win32') assert.equal(B.checkLocation('~/out/new', HOME).ok, false, 'through a link that leads out of home');
+if (process.platform !== 'win32') assert.equal(B.checkLocation('~/out/new', HOME).ok, true, 'a new location through a chosen external link');
 let chk = B.checkForm({ root: notes, raw: evidence, context: path.join(notes, '_context'), research: path.join(notes, 'nope'), projects: TMP, agents: '' }, HOME);
 assert.equal(chk.status.root.status, 'found');
 assert.equal(chk.status.raw.status, 'found');
 assert.match(chk.status.raw.warn, /Outside the root/, 'outside root: a warning, still allowed');
 assert.equal(chk.status.context.warn, undefined);
 assert.equal(chk.status.research.status, 'missing');
-assert.equal(chk.status.projects.status, 'bad', 'outside home: refused');
+assert.equal(chk.status.projects.status, 'found', 'outside home: accepted');
 assert.equal(chk.status.agents.status, 'unset');
 assert.equal(chk.found.raw, path.join(notes, '_raw'), 'and what root holds by name');
 assert.equal(B.checkForm({ root: path.join(HOME, 'New'), raw: path.join(HOME, 'New', '_raw') }, HOME, { create: true }).status.raw.status, 'will create');
@@ -303,10 +308,30 @@ assert.equal(made.ok, true);
 assert.deepEqual(fs.readdirSync(lean), ['AGENTS.md'], 'no folders it was not asked for');
 assert.ok(fs.existsSync(path.join(ctxElse, 'index.md')) && !fs.existsSync(path.join(lean, 'projects')));
 assert.deepEqual(made.locations, { root: lean, raw: '', context: ctxElse, research: '', projects: '', agents: '' });
-assert.equal(B.createBrain({ root: path.join(TMP, 'Out') }, HOME).ok, false, 'outside home: refused');
-assert.ok(!fs.existsSync(path.join(TMP, 'Out')), 'and nothing made');
-assert.equal(B.createBrain({ root: path.join(HOME, 'X'), raw: TMP }, HOME).ok, false, 'a subfolder outside home: refused');
-assert.ok(!fs.existsSync(path.join(HOME, 'X')), 'and nothing made, not even root');
+const outsideNew = path.join(TMP, 'Out');
+assert.equal(B.createBrain({ root: outsideNew, context: path.join(outsideNew, '_context') }, HOME).ok, true, 'a new external brain is created');
+assert.ok(fs.existsSync(path.join(outsideNew, 'AGENTS.md')));
+assert.ok(fs.existsSync(path.join(outsideNew, '_context', 'index.md')));
+assert.equal(B.createBrain({ root: path.join(HOME, 'X'), raw: path.join(TMP, 'ExternalEvidence') }, HOME).ok, true, 'a separate external location is created');
+assert.equal(B.createBrain({ root: path.join(HOME, 'Invalid'), raw: HOME }, HOME).ok, false, 'a whole home folder is still refused');
+assert.ok(!fs.existsSync(path.join(HOME, 'Invalid')), 'invalid locations are checked before creating anything');
+assert.equal(B.createBrain({ root: path.join(TMP, '.ssh', 'Brain') }, HOME).ok, false, 'protected locations remain blocked during creation');
+assert.ok(!fs.existsSync(path.join(TMP, '.ssh')), 'protected locations are checked before creating anything');
 assert.equal(B.createBrain({ root: '' }, HOME).ok, false);
+
+// The external root is a selected write location; its raw evidence and secrets remain protected.
+{
+  const noop = () => {};
+  const selected = [external, outsideNew];
+  const made = createTools({ allowActions: () => true, ui: noop, ask: async () => 'yes', openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test', fileDir: () => external, writeRoots: () => selected, readOnly: () => [path.join(external, '_raw')], skipAllow: () => true });
+  const tool = (n) => made.tools.find((t) => t.name === n);
+  assert.match(await tool('write_file').execute({ path: '_context/new.md', content: 'External note' }, {}), /Wrote/);
+  assert.match(await tool('read_file').execute({ path: '_context/new.md' }, {}), /External note/);
+  assert.match(await tool('write_file').execute({ path: path.join(outsideNew, '_context', 'custom.md'), content: 'Custom location' }, {}), /Wrote/);
+  await assert.rejects(tool('write_file').execute({ path: '_raw/new.md', content: 'x' }, {}), /read-only/);
+  await assert.rejects(tool('write_file').execute({ path: '.env', content: 'x' }, {}), /protected/);
+  const unselected = path.join(path.parse(TMP).root, 'JarvisUnselectedFolder', 'new.md');
+  await assert.rejects(tool('write_file').execute({ path: unselected, content: 'x' }, {}), /Blocked for safety/);
+}
 
 console.log('secondbrain ok');

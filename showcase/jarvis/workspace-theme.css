@@ -1,0 +1,18 @@
+/* Shared by the fullscreen workspace and the settings webview. */
+:root {
+  color-scheme: dark;
+  --jw-bg: #080c0e;
+  --jw-rail: #0c1114;
+  --jw-surface: #10191b;
+  --jw-field: #0a1113;
+  --jw-edge: #ffffff10;
+  --jw-text: #e8edef;
+  --jw-muted: #829196;
+  --jw-accent: #9adeca;
+  --jw-accent-hover: #b7ead9;
+  --jw-selected: #9adeca0a;
+  --jw-selected-edge: #9adeca3a;
+  --jw-danger: #e3a79f;
+  --jw-font: "Segoe UI", "Jarvis Arabic", system-ui, sans-serif;
+  --jw-font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
